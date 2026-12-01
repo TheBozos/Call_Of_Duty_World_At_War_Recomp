@@ -94,7 +94,7 @@ def glow_shape(canvas, draw_fn, blur, strength=1.0):
     canvas.alpha_composite(g)
 
 
-def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
+def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False, steel=False):
     """The clown face, centred at (cx, cy), radius r (in canvas pixels). fire: flames for hair and no hat (Twisted Metal:
     Black's variant); wings: a winged helmet, no puffs and no hat (Valkyrie Profile 2's); ring: a dark rider's hood and a
     glowing gold ring above it, no puffs and no hat (The Third Age's)."""
@@ -104,6 +104,9 @@ def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
     if kabuto:
         kabuto_back(canvas, cx, cy, r)
         fire = True  # no puffs, no hat (the helmet's bowl is drawn over the head)
+    if steel:
+        steel_back(canvas, cx, cy, r)
+        fire = True  # no puffs, no hat (the steel helmet is drawn over the head)
     if ring:
         hood_back(canvas, cx, cy, r)
         fire = True  # no puffs, no hat (the hood's brim is drawn over the head)
@@ -129,6 +132,8 @@ def clown(canvas, cx, cy, r, fire=False, wings=False, ring=False, kabuto=False):
         hood_front(canvas, cx, cy, r)
     if kabuto:
         kabuto_front(canvas, cx, cy, r)
+    if steel:
+        steel_front(canvas, cx, cy, r)
     d = ImageDraw.Draw(canvas)
     # Small cone hat in the accent violet, a pompom on top.
     hx, hy = cx, cy - r * 0.86
@@ -218,15 +223,15 @@ def icon(px):
 
 
 def wordmark(w, h, transparent, title='THE BOZOS', subtitle='PS2 RECOMPILATION  ·  BOUBOU666 & ARZAROTH', fire=False, title_size=0.33,
-             wings=False, ring=False, kabuto=False):
+             wings=False, ring=False, kabuto=False, steel=False):
     W, H = w * SS, h * SS
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0)) if transparent else background(W, H).convert('RGBA')
     if not transparent:
         img.alpha_composite(towers(H * 0.55, W, H, H * 1.04, 16, seed=11, dim=0.55))
     cr = H * 0.25
-    helmet = fire or wings or ring or kabuto
+    helmet = fire or wings or ring or kabuto or steel
     clown(img, H * 0.62, H * (0.64 if kabuto else 0.62 if helmet else 0.58), cr * (0.86 if kabuto else 0.92 if helmet else 1.0),
-          fire=fire, wings=wings, ring=ring, kabuto=kabuto)
+          fire=fire, wings=wings, ring=ring, kabuto=kabuto, steel=steel)
     ox, oy = int(H * 1.1), int(H * 0.10)
     tw, th = int(W - ox), int(H * 0.55)
     # The title as large as title_size allows, smaller when it would not fit the space right of the clown.
@@ -523,17 +528,100 @@ def icon_oni(px):
     return bg.resize((px, px), Image.LANCZOS)
 
 
+# ---- Call of Duty: World at War: the clown in a soldier's steel helmet (generic shapes only, no game art) ----
+OLIVE = (92, 104, 58)
+OLIVE_DARK = (58, 66, 36)
+OLIVE_LIT = (138, 152, 92)
+STRAP = (112, 84, 52)
+DUSK = (255, 150, 60)
+TAG = (196, 204, 214)
+
+
+def steel_back(canvas, cx, cy, r):
+    """Behind the head: a dusk-orange battlefield glow, a few rising sparks, and two dog tags on a bead chain."""
+    aura = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(aura).ellipse([cx - r * 1.7, cy - r * 1.5, cx + r * 1.7, cy + r * 1.5], fill=DUSK + (70,))
+    canvas.alpha_composite(aura.filter(ImageFilter.GaussianBlur(r * 0.4)))
+    sparks = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(sparks)
+    for k, (dx, dy, rr) in enumerate([(-1.45, -0.9, 0.05), (-1.25, 0.2, 0.035), (1.4, -0.7, 0.045), (1.3, 0.45, 0.03),
+                                       (-1.6, -0.2, 0.03), (1.55, -0.15, 0.04)]):
+        x, y = cx + dx * r, cy + dy * r
+        d.ellipse([x - rr * r, y - rr * r, x + rr * r, y + rr * r], fill=(255, 200, 110, 255))
+    canvas.alpha_composite(sparks.filter(ImageFilter.GaussianBlur(r * 0.03)))
+    canvas.alpha_composite(sparks)
+    # The dog tags hang under the chin on a chain from behind the neck.
+    d = ImageDraw.Draw(canvas)
+    lw = max(2, int(r * 0.03))
+    d.line([(cx - r * 0.55, cy + r * 0.75), (cx - r * 0.12, cy + r * 1.18)], fill=TAG + (255,), width=lw)
+    d.line([(cx + r * 0.55, cy + r * 0.75), (cx + r * 0.12, cy + r * 1.18)], fill=TAG + (255,), width=lw)
+    for k, (ox, rot) in enumerate([(-0.1, -12), (0.12, 10)]):
+        tag = Image.new('RGBA', (int(r * 0.5), int(r * 0.34)), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tag)
+        td.rounded_rectangle([0, 0, tag.width - 1, tag.height - 1], radius=r * 0.08, fill=TAG + (255,),
+                             outline=(120, 128, 140, 255), width=lw)
+        for line in range(3):
+            y = tag.height * (0.3 + line * 0.18)
+            td.line([(tag.width * 0.2, y), (tag.width * (0.8 - line * 0.12), y)], fill=(120, 128, 140, 255), width=lw)
+        tag = tag.rotate(rot, resample=Image.BICUBIC, expand=True)
+        canvas.alpha_composite(tag, (int(cx + ox * r - tag.width / 2), int(cy + r * 1.12)))
+
+
+def steel_front(canvas, cx, cy, r):
+    """Over the top of the face: a round steel helmet in olive drab (its dome, a rolled rim across the brow, a cloth net
+    over it) and the chin straps down the cheeks."""
+    d = ImageDraw.Draw(canvas)
+    lw = max(2, int(r * 0.05))
+    box = [cx - r * 1.16, cy - r * 1.42, cx + r * 1.16, cy + r * 0.62]
+    d.chord(box, 180, 360, fill=OLIVE + (255,))
+    # The net: diagonal cords clipped to the dome.
+    net = Image.new('L', canvas.size, 0)
+    ImageDraw.Draw(net).chord(box, 180, 360, fill=255)
+    cords = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cords)
+    step = r * 0.22
+    for k in range(-8, 9):
+        x = cx + k * step
+        cd.line([(x - r * 1.2, cy - r * 1.5), (x + r * 1.2, cy + r * 0.9)], fill=OLIVE_DARK + (255,), width=max(1, int(r * 0.025)))
+        cd.line([(x + r * 1.2, cy - r * 1.5), (x - r * 1.2, cy + r * 0.9)], fill=OLIVE_DARK + (255,), width=max(1, int(r * 0.025)))
+    canvas.paste(cords, (0, 0), Image.composite(cords, Image.new('RGBA', canvas.size, (0, 0, 0, 0)), net))
+    d = ImageDraw.Draw(canvas)
+    # A highlight on the dome, then the rolled rim.
+    d.arc([box[0] + r * 0.18, box[1] + r * 0.14, box[2] - r * 0.5, box[3]], 200, 250, fill=OLIVE_LIT + (255,),
+          width=max(2, int(r * 0.06)))
+    rim_y = (box[1] + box[3]) / 2
+    d.rounded_rectangle([cx - r * 1.26, rim_y - r * 0.08, cx + r * 1.26, rim_y + r * 0.1], radius=r * 0.08,
+                        fill=OLIVE_DARK + (255,), outline=OLIVE_LIT + (255,), width=max(1, lw // 2))
+    # The chin straps: from under the rim, down the cheeks, open (unbuckled, as worn).
+    for side in (-1, 1):
+        d.line([(cx + side * r * 0.98, rim_y + r * 0.08), (cx + side * r * 0.9, cy + r * 0.55)], fill=STRAP + (255,),
+               width=int(lw * 1.2))
+
+
+def icon_cod5(px):
+    """Call of Duty: World at War: the Bozos clown in a soldier's net-covered steel helmet, dog tags at its neck, in a
+    dusk battlefield glow on the team's PS2 blue."""
+    W = px * SS
+    bg = background(W, W).convert('RGBA')
+    bg.alpha_composite(towers(W * 0.4, W, W, W * 1.02, 9))
+    clown(bg, W / 2, W * 0.52, W * 0.23, steel=True)
+    bg = scanlines(bg, SS * 3)
+    mask = Image.new('L', (W, W), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, W - 1], radius=W * 0.18, fill=255)
+    bg.putalpha(mask)
+    return bg.resize((px, px), Image.LANCZOS)
+
+
 if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'cod5':
-    # Call of Duty World at War's starting logo: the team clown with the game's name. Make it the game's own (a variant like the ones above:
-    # the clown plus a few generic shapes from the game, no game art) and rerun: python make_logo.py cod5
-    big = icon(1024)
+    # Call of Duty: World at War's logo: the team clown in a soldier's steel helmet; the window's icon at the usual Windows sizes.
+    big = icon_cod5(1024)
     big.save(os.path.join(OUT, 'cod5_icon_1024.png'))
-    icon(256).save(os.path.join(OUT, 'cod5_icon_256.png'))
+    icon_cod5(256).save(os.path.join(OUT, 'cod5_icon_256.png'))
     app = os.path.join(os.path.dirname(os.path.dirname(OUT)), 'runtime', 'app')
     os.makedirs(app, exist_ok=True)
     big.save(os.path.join(app, 'codwaw.ico'), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    wordmark(2000, 600, False, title='CALL OF DUTY WORLD AT WAR', subtitle='NATIVE PC PORT  \u00b7  THE BOZOS',
-             title_size=0.26).save(os.path.join(OUT, 'cod5_banner.png'))
+    wordmark(2000, 600, False, title='CALL OF DUTY: WORLD AT WAR', subtitle='NATIVE PC PORT  \u00b7  THE BOZOS',
+             title_size=0.24, steel=True).save(os.path.join(OUT, 'cod5_banner.png'))
     print('cod5 done')
     sys.exit(0)
 

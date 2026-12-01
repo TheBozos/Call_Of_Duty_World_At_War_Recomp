@@ -28,3 +28,7 @@ __pycache__/
 
 # The player folder this machine uses (PS2X_USER_DIR: save states, memory cards, settings)
 user/
+
+# The pinned engine release (cmake/bozo_engine.json), unpacked by cmake/bozo_engine_fetch.cmake
+BozoEngine/
+.BozoEngine-unpack/

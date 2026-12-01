@@ -1,0 +1,8 @@
+# Library functions named in recomp/cod5_symbols.txt that run as the game's own code instead of being answered natively
+# (tools/cod5_symbols_native.py drops them from the map bozo-externals reads). One name per line.
+#
+# The allocator: Asura's malloc/free/memalign (0x242a48, 0x242a88, 0x242ac8, exported by name in .sndata) run as the
+# game's code on its own heap; a native _calloc_r would hand out the same memory from the engine's heap.
+_calloc_r
+_malloc_r
+_free_r

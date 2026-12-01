@@ -1,0 +1,41 @@
+# Names read from SLUS_217.46 itself, for bozo_symbolmap.py --reviewed (BozoEngine docs/specs/symbol-map.md).
+# One "name 0xADDR # evidence" line each. The map is made with scripts/symbols.sh <reference ELFs>.
+#
+# The executable's .sndata (0x4a7d80) is an SN Systems DLL header ("SNR2") whose symbol table (0x4a84d4, 0x47 entries of
+# name pointer, value, info) exports these names, with their addresses, to MISC/MPEG_DLL.ASR (the movie player DLL):
+# the game's own link data.
+sceCdStInit 0x4281d0 # .sndata export
+sceCdStStart 0x428200 # .sndata export
+sceCdStStop 0x428248 # .sndata export
+sceCdStRead 0x428280 # .sndata export
+sceSdRemote 0x428d08 # .sndata export
+sceIoctl 0x43b9d0 # .sndata export
+sceRead 0x43b760 # .sndata export
+sceLseek 0x43b520 # .sndata export
+sceClose 0x43b3a8 # .sndata export
+sceOpen 0x43b118 # .sndata export
+sceSifAllocIopHeap 0x43be40 # .sndata export
+sceSifFreeIopHeap 0x43bf28 # .sndata export
+# sceSifSetDma: the export names the SDK 3.1 wrapper at 0x439160 (DIntr, 0x439098, EIntr); the matcher names the syscall 0x77 at 0x436b20, which the engine answers
+sceSifDmaStat 0x436b00 # .sndata export
+sceGsSyncPath 0x424578 # .sndata export
+sceGsPutDispEnv 0x424c40 # .sndata export
+sceGsSyncV 0x424fd8 # .sndata export
+sceGsSetDefDispEnv 0x4248c8 # .sndata export
+scePrintf 0x438f40 # .sndata export
+sceSnprintf 0x438ef8 # .sndata export
+RemoveDmacHandler 0x436490 # .sndata export
+AddDmacHandler2 0x436480 # .sndata export
+DisableDmac 0x437238 # .sndata export
+EnableDmac 0x4372a0 # .sndata export
+FlushCache 0x4369e0 # .sndata export
+DIntr 0x43c870 # .sndata export
+EIntr 0x43c8c0 # .sndata export
+toupper 0x42bc70 # .sndata export
+strncpy 0x42c6d0 # .sndata export
+strlen 0x42c3bc # .sndata export
+strcmp 0x42c158 # .sndata export
+sprintf 0x42c910 # .sndata export
+memset 0x42bdd0 # .sndata export
+memcpy 0x42bd24 # .sndata export
+index 0x42f708 # .sndata export
