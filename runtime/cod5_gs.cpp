@@ -80,6 +80,7 @@ namespace cod5::gs
             uint64_t frame = 0; // FRAME_n it drew into
         };
         std::vector<PendingDraw> g_pending;
+        uint64_t g_tagKinds[4] = {};
 
         // The context the primitive draws with (PRIM.CTXT, or PRMODE's when PRMODECONT says so).
         int context() { return static_cast<int>(((g_gs.prmodecont & 1) ? g_gs.prim : g_gs.prmode) >> 9 & 1); }
@@ -407,8 +408,10 @@ namespace cod5::gs
                 uint32_t nreg = (tag[0] >> 60) & 15;
                 if (!nreg)
                     nreg = 16;
-                if (pre && flg == 0)
+                if (pre && flg != 2) // PRE: PRIM set from the tag, in PACKED and REGLIST (not IMAGE)
                     setPrim((tag[0] >> 47) & 0x7ff);
+                // COD5_GS_TRACE=2: the GIF tags' formats by path, counted per frame (printed with the frame line).
+                ++g_tagKinds[flg & 3];
                 if (flg == 0) // PACKED
                 {
                     for (uint32_t l = 0; l < nloop && at < count; ++l)
@@ -673,10 +676,13 @@ namespace cod5::gs
             r.endFrame();
             if (trace() && (trace() >= 2 || g_frames % 60 == 0))
                 std::printf("[cod5:gs] frame %llu: %llu sends, %zu draws, %llu triangles, %llu missing textures, %llu uploads, "
-                            "%llu VU1 calls\n",
+                            "%llu VU1 calls; GIF tags packed %llu reglist %llu image %llu\n",
                             (unsigned long long)g_frames, (unsigned long long)g_gs.sends, g_pending.size(),
                             (unsigned long long)g_gs.triangles, (unsigned long long)g_gs.missingTextures,
-                            (unsigned long long)g_gs.uploads, (unsigned long long)g_gs.vu1Calls);
+                            (unsigned long long)g_gs.uploads, (unsigned long long)g_gs.vu1Calls,
+                            (unsigned long long)g_tagKinds[0], (unsigned long long)g_tagKinds[1],
+                            (unsigned long long)(g_tagKinds[2] + g_tagKinds[3]));
+            g_tagKinds[0] = g_tagKinds[1] = g_tagKinds[2] = g_tagKinds[3] = 0;
             g_pending.clear();
             g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
             ++g_frames;
