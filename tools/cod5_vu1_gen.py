@@ -359,6 +359,14 @@ def emit_program(name, mem, labels, lines):
         lines += ["        uint32_t pBits = ctx->vu0_p_bits, pPending = 0, pReadyAt = 0;", "        bool pWaiting = false;"]
     if uses_mac:
         lines += ["        uint32_t macPipe[4] = {ctx->vu0_mac, ctx->vu0_mac, ctx->vu0_mac, ctx->vu0_mac};"]
+    # The clip flags as the lower instructions see them (FCGET, FCAND, FCEQ, FCOR): a CLIP's judgement lands 4 cycles
+    # after it, like the MAC flags. Asura clips two vertices two pairs apart and reads the flags after each: read at
+    # once, the first read took the second vertex's judgement (sky faces clipped to slivers).
+    reads_clip = lambda q: any("ctx->vu0_clip_flags" in b and "iNext" in b for b in q.lbody)
+    uses_clip = any(reads_clip(q) for q in pairs.values())
+    if uses_clip:
+        lines += ["        uint32_t clipPipe[4] = {ctx->vu0_clip_flags, ctx->vu0_clip_flags, ctx->vu0_clip_flags, "
+                  "ctx->vu0_clip_flags};"]
     lines += ["        switch (pc)", "        {"]
     for e in entries:
         if e in pairs:
@@ -389,7 +397,12 @@ def emit_program(name, mem, labels, lines):
             lines.append("        if (pWaiting && cycle >= pReadyAt) { pBits = pPending; pWaiting = false; }")
         if p.reads_mac:
             lines.append("        const uint32_t macSeen = macPipe[cycle & 3] & 0xFFFFu;")
+        clip_read = uses_clip and reads_clip(p)
+        if clip_read:
+            lines.append("        const uint32_t clipSeen = clipPipe[cycle & 3];")
         for b in p.lbody:
+            if clip_read and "iNext" in b:
+                b = b.replace("ctx->vu0_clip_flags", "clipSeen")
             lines.append("        " + b)
         if p.ubody:
             lines.append("        {")
@@ -414,6 +427,8 @@ def emit_program(name, mem, labels, lines):
             lines.append(f"        pPending = pNext; pWaiting = true; pReadyAt = cycle + {p.p_issue};")
         if uses_mac:
             lines.append("        macPipe[cycle & 3] = ctx->vu0_mac;")
+        if uses_clip:
+            lines.append("        clipPipe[cycle & 3] = ctx->vu0_clip_flags;")
         if model_stalls:
             for r in sorted(fmac_writes(p)):
                 lines.append(f"        ready[{r}] = cycle + 4;")

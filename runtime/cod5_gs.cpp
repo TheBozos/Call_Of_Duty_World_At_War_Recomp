@@ -90,8 +90,10 @@ namespace cod5::gs
             std::shared_ptr<const bozo::render::Texture> texture;
             uint64_t frame = 0; // FRAME_n it drew into
             uint64_t test = 0, zbuf = 0; // TEST_n, ZBUF_n (for the draw dump)
+            uint32_t source = 0xffffffffu; // the VU1 program and entry that kicked it (0xffffffff: a DMA chain)
         };
         std::vector<PendingDraw> g_pending;
+        bool g_fromVu1 = false;
         uint64_t g_tagKinds[4] = {};
 
         // The context the primitive draws with (PRIM.CTXT, or PRMODE's when PRMODECONT says so).
@@ -118,7 +120,8 @@ namespace cod5::gs
             if (gs.batchOpen && !gs.batch.empty() && !gs.skip)
             {
                 PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
-                              gs.batchKey[8], gs.batchKey[5], gs.batchKey[6]};
+                              gs.batchKey[8], gs.batchKey[5], gs.batchKey[6],
+                              g_fromVu1 ? cod5::vu1::source() : 0xffffffffu};
                 g_pending.push_back(std::move(d));
                 ++gs.batches;
             }
@@ -385,7 +388,6 @@ namespace cod5::gs
 
         // COD5_BIG_TRIANGLES=1: per frame, the triangles wider or taller than the screen by the source that made them
         // (a VU1 program and entry, or 0xffffffff for the DMA chains), printed at COD5_DRAW_AT.
-        bool g_fromVu1 = false;
         bool g_bigShow = false; // the frame being built is COD5_DRAW_AT's (set at publish)
         bool g_seqFrame = false; // the frame being built is COD5_VIF_SEQ's
         std::map<uint32_t, std::pair<uint64_t, uint64_t>> g_bigBySource; // source -> (big, all)
@@ -923,8 +925,8 @@ namespace cod5::gs
                         {
                             f0 = std::min(f0, x.fog); f1 = std::max(f1, x.fog);
                         }
-                        std::printf("[cod5:draw]       frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f\n", (unsigned long long)d.frame,
-                                    (unsigned long long)d.test, (unsigned long long)d.zbuf,
+                        std::printf("[cod5:draw]       %s/0x%x frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f\n", d.source == 0xffffffffu ? "dma" : cod5::vu1::programName(d.source), d.source & 0xffffu,
+                                    (unsigned long long)d.frame, (unsigned long long)d.test, (unsigned long long)d.zbuf,
                                     d.material.fog, d.material.fogColour, f0, f1);
                     }
                     // COD5_DRAW_VERTS=<n>: the first n vertices of each draw (x, y, z, q, u, v, rgba).
