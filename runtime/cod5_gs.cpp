@@ -545,38 +545,46 @@ namespace cod5::gs
         // A chain to VIF1 (TTE: each tag's upper two words are VIF codes): the codes followed, DIRECT packets drawn.
         void vifChain(uint8_t *ram, uint8_t *spr, uint32_t tag)
         {
-            // The stream as words, each tag's two VIF words in their place (words 2 and 3 of a qword) so DIRECT's data
-            // stays qword-aligned.
+            // The stream as VIF1 receives it with TTE: of each tag, only its upper two words (the lower 64 bits are the
+            // DMA tag, dropped), in line with the data, so an UNPACK whose data goes on past a tag takes the tag's words
+            // as data, as on the VIF. Each word's lane in its DMA qword is kept (tag words 2 and 3, data 0..3): DIRECT's
+            // data starts at a qword.
             std::vector<uint32_t> w;
+            std::vector<uint8_t> lane;
             walkChain(
                 ram, spr, tag,
                 [&](const uint32_t *t)
                 {
-                    w.push_back(0);
-                    w.push_back(0);
                     w.push_back(t[2]);
                     w.push_back(t[3]);
+                    lane.push_back(2);
+                    lane.push_back(3);
                 },
                 [&](const uint8_t *q)
                 {
                     uint32_t v[4];
                     std::memcpy(v, q, 16);
                     w.insert(w.end(), v, v + 4);
+                    for (uint8_t k = 0; k < 4; ++k)
+                        lane.push_back(k);
                 });
-            size_t i = 2; // (the first tag's VIF words)
+            size_t i = 0;
+            std::vector<uint32_t> direct;
             while (i < w.size())
             {
                 const uint32_t code = w[i];
                 const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
-                if (cmd == 0x50 || cmd == 0x51) // DIRECT, DIRECTHL: a GIF stream of imm qwords (0: 65536)
+                if (cmd == 0x50 || cmd == 0x51) // DIRECT, DIRECTHL: a GIF stream of imm qwords (0: 65536), from a qword
                 {
                     ++i;
-                    i = (i + 3) & ~size_t(3);
+                    while (i < w.size() && lane[i] != 0)
+                        ++i;
                     const uint32_t qwc = imm ? imm : 0x10000;
-                    const uint32_t have = static_cast<uint32_t>(std::min<size_t>(qwc, (w.size() - i) / 4));
-                    const size_t start = i;
-                    gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &w[start + 4 * k], 16); }, have);
-                    i += static_cast<size_t>(qwc) * 4;
+                    direct.clear();
+                    while (i < w.size() && direct.size() < static_cast<size_t>(qwc) * 4)
+                        direct.push_back(w[i++]);
+                    gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &direct[4 * k], 16); },
+                              static_cast<uint32_t>(direct.size() / 4));
                     continue;
                 }
                 if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17)
