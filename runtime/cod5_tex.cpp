@@ -538,7 +538,8 @@ namespace cod5::tex
         if (const char *dir = std::getenv("COD5_TEX_DUMP"))
         {
             char name[512];
-            std::snprintf(name, sizeof name, "%s/%016llx.pam", dir, (unsigned long long)key);
+            std::snprintf(name, sizeof name, "%s/%016llx_tex0_%016llx_texclut_%llx.pam", dir, (unsigned long long)key,
+                          (unsigned long long)tex0, (unsigned long long)g_texclut);
             if (FILE *f = std::fopen(name, "wb"))
             {
                 std::fprintf(f, "P7\nWIDTH %u\nHEIGHT %u\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", tw, th);

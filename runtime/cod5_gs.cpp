@@ -18,6 +18,7 @@
 #include "bozo/render/renderer.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -374,6 +375,7 @@ namespace cod5::gs
         // (a VU1 program and entry, or 0xffffffff for the DMA chains), printed at COD5_DRAW_AT.
         bool g_fromVu1 = false;
         bool g_bigShow = false; // the frame being built is COD5_DRAW_AT's (set at publish)
+        bool g_seqFrame = false; // the frame being built is COD5_VIF_SEQ's
         std::map<uint32_t, std::pair<uint64_t, uint64_t>> g_bigBySource; // source -> (big, all)
         void triangle(const GsVertex &a, const GsVertex &b, const GsVertex &c)
         {
@@ -697,12 +699,98 @@ namespace cod5::gs
             }
         }
 
-        // A chain to the GIF (PATH3): its data, one GIF stream.
+        // PATH3 as the GIF arbitrates it. Asura kicks one GIF chain a frame with every texture of the frame (a palette and
+        // texels each), PATH3 masked; VIF1 then opens PATH3 for an instant (MSKPATH3 0, MSKPATH3 1) before each group of
+        // draws and waits for it (FLUSHA) after them. The GIF stops a masked PATH3 at a packet's end (EOP), so each window
+        // lets one packet through: one texture, which the next draws use. Several textures share a palette block (CT32 and
+        // CT16 palettes alternate at CBP 0x35fc...), so delivering the whole chain at its kick gave most draws the last
+        // palette. The chain's data is kept here and given to the GS a packet at a time, in order with the VU1 kicks.
+        struct Path3
+        {
+            std::vector<std::array<uint64_t, 2>> data; // the chain's qwords not yet delivered start at `at`
+            size_t at = 0;
+            bool masked = false;
+        } g_path3;
+
+        // The index after the GIF packet starting at `from` (its tags up to and including the one with EOP).
+        size_t path3PacketEnd(size_t from)
+        {
+            const auto &d = g_path3.data;
+            size_t at = from;
+            while (at < d.size())
+            {
+                const uint64_t tag = d[at][0];
+                ++at;
+                const uint64_t nloop = tag & 0x7fff, flg = (tag >> 58) & 3;
+                uint64_t nreg = (tag >> 60) & 15;
+                if (!nreg)
+                    nreg = 16;
+                at += flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
+                if ((tag >> 15) & 1)
+                    break;
+            }
+            return std::min(at, d.size());
+        }
+
+        // Gives the GS the next packet of PATH3 (or all of it).
+        void path3Deliver(bool all)
+        {
+            Path3 &p = g_path3;
+            if (p.at >= p.data.size())
+                return;
+            const size_t end = all ? p.data.size() : path3PacketEnd(p.at);
+            const size_t from = p.at;
+            p.at = end;
+            gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, p.data[from + i].data(), 16); },
+                      static_cast<uint32_t>(end - from));
+            if (p.at >= p.data.size())
+            {
+                p.data.clear();
+                p.at = 0;
+            }
+        }
+
+        // MSKPATH3 / FLUSHA / FLUSH(E) from VIF1: PATH3 opened for one packet, or waited for.
+        void path3VifCode(uint32_t cmd, uint32_t imm)
+        {
+            static const bool whole = std::getenv("COD5_PATH3_AT_KICK") != nullptr; // the old model, for comparison
+            if (whole)
+                return;
+            if (cmd == 0x06)
+            {
+                const bool mask = (imm >> 15) & 1;
+                if (!mask)
+                    path3Deliver(false); // the GIF starts the next packet; masking again stops PATH3 at its end
+                g_path3.masked = mask;
+            }
+            else if (cmd == 0x13 && !g_path3.masked)
+                path3Deliver(true); // FLUSHA with PATH3 open: it runs to the end
+        }
+
+        // A chain to the GIF (PATH3): its data, delivered as PATH3 is opened (path3VifCode), or at once while open.
         void gifChain(uint8_t *ram, uint8_t *spr, uint32_t tag)
         {
+            // What an earlier chain left is delivered first (the GIF finishes a chain before the next).
+            path3Deliver(true);
             std::vector<const uint8_t *> qwords;
-            walkChain(ram, spr, tag, [](const uint32_t *) {}, [&](const uint8_t *q) { qwords.push_back(q); });
-            gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i], 16); }, static_cast<uint32_t>(qwords.size()));
+            walkChain(ram, spr, tag,
+                      [&](const uint32_t *t)
+                      {
+                          if (g_seqFrame)
+                              std::printf("[cod5:gifseq] tag id %u qwc %u addr %08x at qword %zu\n", (t[0] >> 28) & 7,
+                                          t[0] & 0xffff, t[1], qwords.size());
+                      },
+                      [&](const uint8_t *q) { qwords.push_back(q); });
+            static const bool whole = std::getenv("COD5_PATH3_AT_KICK") != nullptr;
+            if (whole || !g_path3.masked)
+            {
+                gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i], 16); }, static_cast<uint32_t>(qwords.size()));
+                return;
+            }
+            g_path3.data.resize(qwords.size());
+            for (size_t i = 0; i < qwords.size(); ++i)
+                std::memcpy(g_path3.data[i].data(), qwords[i], 16);
+            g_path3.at = 0;
         }
 
         // A chain to VIF1 (TTE: each tag's upper two words are VIF codes): the codes followed, DIRECT packets drawn.
@@ -752,6 +840,15 @@ namespace cod5::gs
                 }
                 if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17)
                     ++g_gs.vu1Calls;
+                // COD5_VIF_SEQ=<publish>: that frame's VIF1 synchronisation codes in order (MSKPATH3, FLUSH*, MSCAL...).
+                static const long long seqAt = std::getenv("COD5_VIF_SEQ") ? std::atoll(std::getenv("COD5_VIF_SEQ")) : -1;
+                if (seqAt >= 0 && g_seqFrame && (cmd == 0x06 || cmd == 0x10 || cmd == 0x11 || cmd == 0x13 || cmd == 0x14 ||
+                                                  cmd == 0x15 || cmd == 0x17 || cmd == 0x50 || cmd == 0x51))
+                    std::printf("[cod5:vifseq] %s %04x\n",
+                                cmd == 0x06 ? "MSKPATH3" : cmd == 0x10 ? "FLUSHE" : cmd == 0x11 ? "FLUSH" : cmd == 0x13 ? "FLUSHA"
+                                : cmd >= 0x50 ? "DIRECT" : "MSCAL", imm);
+                if (cmd == 0x06 || cmd == 0x13)
+                    path3VifCode(cmd, imm);
                 // UNPACK, MPG, the VU1 programs (MSCAL / MSCNT: their XGKICKs come back through vu1Packet), the VIF
                 // registers: runtime/cod5_vu1.cpp.
                 i = cod5::vu1::command(w.data(), i, w.size());
@@ -870,6 +967,7 @@ namespace cod5::gs
             g_pending.clear();
             g_bigBySource.clear();
             g_bigShow = static_cast<long long>(g_frames + 1) == drawAt;
+            g_seqFrame = std::getenv("COD5_VIF_SEQ") && static_cast<long long>(g_frames + 1) == std::atoll(std::getenv("COD5_VIF_SEQ"));
             g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
             ++g_frames;
             r.beginFrame(s);
@@ -913,6 +1011,8 @@ namespace cod5::gs
                     std::printf("[cod5:gs] VIF1 normal transfer madr %08x qwc %u: not read\n", c.madr, c.qwc);
                 return;
             }
+            if (g_seqFrame)
+                std::printf("[cod5:vifseq] GIF chain %08x\n", c.tadr);
             if (chain)
                 gifChain(g_ram, spr, c.tadr);
             else

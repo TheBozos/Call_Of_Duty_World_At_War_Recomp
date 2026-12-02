@@ -60,6 +60,10 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 |---|
 | <img src="docs/screenshots/level1_wip.png" width="420"> |
 
+| Level 1, textures in their own palettes (PATH3 uploads in order with the draws) |
+|---|
+| <img src="docs/screenshots/level1_textures.png" width="420"> |
+
 ## Building
 
 You need your own disc image. On Windows, from an MSYS2 UCRT64 shell with GCC, CMake and Ninja:

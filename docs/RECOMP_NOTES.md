@@ -174,10 +174,19 @@ Found and fixed on the way:
   translator now models those stalls in programs that use Q (a read of a VF register or ACC written less than 4 cycles
   before waits). After: 14 such triangles, the scene coherent. (`COD5_BIG_TRIANGLES=1` counts them by program and entry.)
 
+- **PATH3 order (palettes)**: Asura kicks one GIF chain a frame holding every texture of the frame (a palette and
+  texels each, a DMA `call` each: 45 in a level frame), with PATH3 masked. VIF1 then opens PATH3 for an instant
+  (`MSKPATH3 0`, `MSKPATH3 1`: 49 windows a frame) before a group of draws and waits for it (`FLUSHA`) after them; the
+  GIF stops a masked PATH3 at a packet's end, so each window lets one texture through. 4-bit textures with CT32 and
+  CT16 palettes share palette blocks (CBP 0x35fc, 0x3bfc, 0x3ffc), so taking the whole chain at its kick gave most
+  draws the frame's last palette (noise-coloured planks and sky). The chain is now queued and given to the GS a packet
+  (to EOP) per window, in order with the VU1 kicks (`COD5_PATH3_AT_KICK=1`: the old way; `COD5_VIF_SEQ=<publish>`
+  prints one frame's VIF1 synchronisation codes and the GIF chain's tags).
+
 State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine); the view turns with the right stick
 (pad script `RRIGHT`, `RUP`...); the night sky box (moon, clouds), the boat's planks and the HUD draw. Still wrong or
 missing: the frames are very dark (the passes into other buffers are skipped: their part of the picture is missing),
-the sky box's edges show, some textures come out in wrong colours (a palette or format), the shadow/stencil passes.
+the sky box's edges show, the shadow/stencil passes. The textures' colours are right since the PATH3 order (above).
 
 ## Stages
 
