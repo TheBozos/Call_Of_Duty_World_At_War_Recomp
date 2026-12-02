@@ -61,6 +61,11 @@ namespace cod5
         r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
         r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play
         r.registerFunction(0x427ae0, cdDiskReadyNew); // libcdvd 3.1's new sceCdDiskReady
-        r.nativeGraphics(&nativeInstruction);
+        // Native graphics: every GIF/VIF/GS/graphics DMA register access then stops the run unless it is a native site
+        // here. Opt-in (COD5_NATIVE_GRAPHICS=1) until Asura's register sites are all replaced (as JC2_Recomp does);
+        // meanwhile BozoEngine's I/O library completes them (STR cleared, D_STAT, the DMAC interrupt) and
+        // runtime/cod5_gs.cpp reads each started chain (Libraries::dmaStarted).
+        if (const char *v = std::getenv("COD5_NATIVE_GRAPHICS"); v && v[0] == '1')
+            r.nativeGraphics(&nativeInstruction);
     }
 } // namespace cod5
