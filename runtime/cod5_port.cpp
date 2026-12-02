@@ -68,7 +68,7 @@ namespace cod5
     {
         cod5::gs::install(r, libraries, rt.memory.ram(), &rt);
         cod5::installModuleLoads(r);
-        cod5::installSif(r, libraries);
+        cod5::installSif(r, libraries, rt);
         cod5::installVu0(r);
         r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
         r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play

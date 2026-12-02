@@ -27,7 +27,8 @@ namespace cod5
     namespace
     {
         constexpr uint32_t kSifRegisterRpc = 0x43a418u;
-        constexpr uint32_t kStreamService = 0x12344321u; // STREAM.IRX's calls to the game (handler 0x277c58)
+        constexpr uint32_t kStreamService = 0x12344321u; // STREAM.IRX's calls to the game
+        constexpr uint32_t kStreamHandler = 0x277c58u, kStreamBuffer = 0x4ed500u; // as 0x277b20 registers them
 
         bool trace()
         {
@@ -41,13 +42,10 @@ namespace cod5
         };
         std::map<uint32_t, EeServer> g_servers;
 
-        void registerEeServer(Runtime *rt, const EeServer &server)
+        // The game's handler run at once, as sceSifRpcLoop would: handler(command, buffer, size) -> the reply's address.
+        void runHandler(Runtime *rt, const EeServer &s, uint32_t command, std::span<const uint8_t> in, std::span<uint8_t> out)
         {
-            g_servers[server.service] = server;
             uint8_t *ram = rt->memory.ram();
-            const EeServer s = server;
-            bozo::port::libraries(rt).sif.eeServers[s.service] =
-                [ram, rt, s](uint32_t command, std::span<const uint8_t> in, std::span<uint8_t> out)
             {
                 static int depth = 0;
                 static unsigned calls = 0;
@@ -90,7 +88,15 @@ namespace cod5
                         throw std::runtime_error("EE RPC handler gave no reply for service " + std::to_string(s.service));
                     std::memcpy(out.data(), ram + (reply & 0x1FFFFFFu), out.size());
                 }
-            };
+            }
+        }
+
+        void registerEeServer(Runtime *rt, const EeServer &server)
+        {
+            g_servers[server.service] = server;
+            const EeServer s = server;
+            bozo::port::libraries(rt).sif.eeServers[s.service] =
+                [rt, s](uint32_t command, std::span<const uint8_t> in, std::span<uint8_t> out) { runHandler(rt, s, command, in, out); };
         }
 
         // sceSifRegisterRpc(server data, service, function, buffer, cfunc, cbuffer, queue): the game's own libsif runs,
@@ -111,17 +117,23 @@ namespace cod5
         }
     } // namespace
 
-    void installSif(bozo::port::Registry &r, bozo::libs::Libraries &libraries)
+    void installSif(bozo::port::Registry &r, bozo::libs::Libraries &libraries, Runtime &runtime)
     {
         r.registerFunction(kSifRegisterRpc, sifRegisterRpc); // sceSifRegisterRpc
         // STREAM.IRX's start-up thread binds 0x12344321 in a loop that never blocks (IOP 0x62640..), as soon as the module
         // starts, long before the game's thread registers the server: on the console the EE runs meanwhile, here a
         // native task that never blocks stops the run. So the service is bindable from the start; a call before the
         // game registered its handler (none seen) fails explicitly.
-        libraries.sif.eeServers[kStreamService] = [](uint32_t command, std::span<const uint8_t>, std::span<uint8_t>)
+        // Its first call (command 0: the driver's status) comes at once too: on the console it would wait until the
+        // game's thread serves it. The handler (0x277c58: the status words copied into the game's stream state) runs
+        // then on the main thread's gp and the bottom of its stack, as it will once registered.
+        Runtime *rt = &runtime;
+        libraries.sif.eeServers[kStreamService] = [rt](uint32_t command, std::span<const uint8_t> in, std::span<uint8_t> out)
         {
-            throw std::runtime_error("STREAM.IRX called EE service 0x12344321 (command " + std::to_string(command) +
-                                     ") before the game registered its handler");
+            const auto *main = bozo::port::kernel(rt).thread(1);
+            if (!main || !main->stack)
+                throw std::runtime_error("STREAM.IRX called EE service 0x12344321 before the main thread exists");
+            runHandler(rt, {kStreamService, kStreamHandler, kStreamBuffer, main->gp, main->stack}, command, in, out);
         };
     }
 } // namespace cod5
