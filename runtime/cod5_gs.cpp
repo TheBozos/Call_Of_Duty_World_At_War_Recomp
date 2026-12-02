@@ -430,6 +430,10 @@ namespace cod5::gs
                 }
                 else // IMAGE: texels for local memory after TRXDIR, kept as an upload once the rectangle is complete
                 {
+                    if (trace() >= 3)
+                        std::printf("[cod5:gs] IMAGE %u qwords (of %u left), transfer %s, %zu bytes so far, bitbltbuf %016llx trxreg %016llx\n",
+                                    nloop, count - at, gs.imaging ? "open" : "closed", gs.image.size(),
+                                    (unsigned long long)gs.bitbltbuf, (unsigned long long)gs.trxreg);
                     for (uint32_t l = 0; l < nloop && at < count; ++l)
                     {
                         uint64_t q[2];
