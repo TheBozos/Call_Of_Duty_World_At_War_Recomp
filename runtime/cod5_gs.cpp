@@ -175,6 +175,12 @@ namespace cod5::gs
             m.depthTest = zte && ztst >= 2;
             m.depthGreater = ztst == 3;
             m.depthWrite = zte && ((gs.zbuf[c] >> 32) & 1u) == 0;
+            // AFAIL (TEST bits 12-13): 1 FB_ONLY and 3 RGB_ONLY keep a failing pixel's colour, so the alpha test decides only
+            // its depth. Asura draws its 2D with ATST NEVER + FB_ONLY (colour always, no Z): the test is dropped for the
+            // colour (BoFDQ's reader adds a depth-only pass for the Z of passing pixels; not needed for the 2D yet).
+            const uint32_t afail = static_cast<uint32_t>(test >> 12) & 3u;
+            if (m.alphaTest && (afail == 1 || afail == 3))
+                m.alphaTest = false;
             const uint32_t fbmsk = static_cast<uint32_t>(gs.frame[c] >> 32);
             m.colourMask = 0;
             for (int k = 0; k < 4; ++k)
