@@ -183,6 +183,16 @@ Found and fixed on the way:
   (to EOP) per window, in order with the VU1 kicks (`COD5_PATH3_AT_KICK=1`: the old way; `COD5_VIF_SEQ=<publish>`
   prints one frame's VIF1 synchronisation codes and the GIF chain's tags).
 
+- **Two display buffers**: Asura draws one frame into FBP 0 and the next into FBP 0x70 (512 x 448 x 32 bits further)
+  and flips. FBP 0x70 was taken for an off-screen target, so every other frame went into an unseen image and the
+  pictures were a stale frame. Both are now the frame.
+- **ATST NEVER + FB_ONLY writes no Z**: the first draw of a frame (a sky backdrop) is opaque with a near Z and an alpha
+  test that always fails with AFAIL FB_ONLY: colour written, Z kept. Writing its Z hid the scene behind it (the left
+  half of the opening cutscene was a dark panel).
+- **The glow chain moves**: in the opening cutscene its buffers are FBP 0x160..0x16a; they used up the 14 target
+  images, so the shadow buffers (FBP 0xe8..0x110, 128 x 128, sampled with Cd x (1 - As)) got none and their draws were
+  skipped. Every FBP from 0x150 to 0x19f is now treated as the glow chain (left out).
+
 State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine); the view turns with the right stick
 (pad script `RRIGHT`, `RUP`...); the night sky box (moon, clouds), the boat's planks and the HUD draw. Still wrong or
 missing: the frames are very dark (the passes into other buffers are skipped: their part of the picture is missing),

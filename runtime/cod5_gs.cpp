@@ -89,6 +89,7 @@ namespace cod5::gs
             std::vector<Vertex> vertices;
             std::shared_ptr<const bozo::render::Texture> texture;
             uint64_t frame = 0; // FRAME_n it drew into
+            uint64_t test = 0, zbuf = 0; // TEST_n, ZBUF_n (for the draw dump)
         };
         std::vector<PendingDraw> g_pending;
         uint64_t g_tagKinds[4] = {};
@@ -117,7 +118,7 @@ namespace cod5::gs
             if (gs.batchOpen && !gs.batch.empty() && !gs.skip)
             {
                 PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
-                              gs.batchKey[8]};
+                              gs.batchKey[8], gs.batchKey[5], gs.batchKey[6]};
                 g_pending.push_back(std::move(d));
                 ++gs.batches;
             }
@@ -136,8 +137,13 @@ namespace cod5::gs
         // The glow chain at the end of a level's frame: the frame copied into FBP 0x150, brightened and downsampled there
         // in tiles drawn with other buffer widths (FBW 8, 4, 2) and FBPs stepped a page at a time (0x151..0x159), FBP
         // 0x188, then blended over the frame. Its pixels only line up with the GS's memory layout, which separate images
-        // per FBP do not model: left out for now (the frame without the glow).
-        bool glowChain(uint32_t fbp) { return (fbp >= 0x150u && fbp < 0x160u) || fbp == 0x188u; }
+        // per FBP do not model: left out for now (the frame without the glow). Its base moves with the scene (0x150 in
+        // play, 0x160..0x16a in the opening cutscene, where its eleven buffers used up the target images and the shadow
+        // buffers got none): every FBP from 0x150 to 0x19f.
+        // Asura's two display buffers: it draws a frame into FBP 0, the next into FBP 0x70 (512 x 448 x 32 bits = 0x70
+        // pages further) and flips between them. Both are the renderer's frame; a texture at either address is the frame.
+        bool displayBuffer(uint32_t fbp) { return fbp == 0u || fbp == 0x70u; }
+        bool glowChain(uint32_t fbp) { return fbp >= 0x150u && fbp < 0x1a0u; }
         Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
         {
             auto found = g_targets.find(fbp);
@@ -191,7 +197,7 @@ namespace cod5::gs
                 const float tw = static_cast<float>(1u << ((tex0 >> 26) & 15u)), th = static_cast<float>(1u << ((tex0 >> 30) & 15u));
                 gs.uvScale[0] = gs.uvScale[1] = 1.0f;
                 bool sampled = false;
-                if (tbp == 0)
+                if (tbp == 0 || tbp == 0x70u * 32u)
                 {
                     const bozo::render::Screen sc = screen();
                     m.fromFrame = 1;
@@ -200,7 +206,7 @@ namespace cod5::gs
                     gs.uvScale[1] = th / sc.height;
                     sampled = true;
                 }
-                else if (tbp >= 0x150u * 32u && tbp < 0x189u * 32u && (glowChain(tbp / 32u) || tbp < 0x160u * 32u + 0x400u))
+                else if (glowChain(tbp / 32u))
                     gs.skip = true; // (the glow chain's buffers, and reads at offsets inside them)
                 else if ((tbp & 31u) == 0)
                     if (const auto found = g_targets.find(tbp / 32u); found != g_targets.end())
@@ -243,7 +249,7 @@ namespace cod5::gs
                 // the whole frame) has no GPU blend factor (they stop at 1). Drawn instead as the frame so far, sampled and
                 // modulated by the factor (the vertex colour's 0x80 is 1.0, up to 2), opaque; Cs (a few levels) dropped.
                 if (!tme && m.blendA == 1 && m.blendB == 2 && m.blendD == 0 && (m.blendC == 0 || m.blendC == 2) &&
-                    (gs.frame[c] & 0x1ffu) == 0)
+                    displayBuffer(static_cast<uint32_t>(gs.frame[c] & 0x1ffu)))
                 {
                     gs.frameScale = m.blendC == 2 ? (static_cast<uint32_t>(m.blendFix) | 0x100u) : 0x200u; // (0x200: As)
                     m.gsBlend = false;
@@ -276,7 +282,13 @@ namespace cod5::gs
             // colour (BoFDQ's reader adds a depth-only pass for the Z of passing pixels; not needed for the 2D yet).
             const uint32_t afail = static_cast<uint32_t>(test >> 12) & 3u;
             if (m.alphaTest && (afail == 1 || afail == 3))
+            {
+                // ATST NEVER: every pixel fails, so none writes Z (the sky backdrop Asura draws first, opaque with a near Z,
+                // otherwise hid the scene behind it).
+                if (m.alphaFunc == static_cast<Material::AlphaFunc>(0))
+                    m.depthWrite = false;
                 m.alphaTest = false;
+            }
             const uint32_t fbmsk = static_cast<uint32_t>(gs.frame[c] >> 32);
             m.colourMask = 0;
             for (int k = 0; k < 4; ++k)
@@ -284,11 +296,11 @@ namespace cod5::gs
                     m.colourMask |= 1u << k;
             if (m.colourMask == 0 && !m.depthWrite)
                 gs.skip = true;
-            // Asura draws its frame into FBP 0 (512 wide; Flip shows it). Its other buffers in a level (three 128-wide
+            // Asura draws its frame into FBP 0 or 0x70 (512 wide; Flip shows it). Its other buffers in a level (three 128-wide
             // alpha-only ones at FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures; FBP 0x118 drawn as Z24; others) are
             // render targets: drawn into the renderer's auxiliary images, sampled where a texture reads their address.
             gs.toTarget = false;
-            if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); fbp != 0)
+            if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); !displayBuffer(fbp))
             {
                 if (glowChain(fbp))
                     gs.skip = true;
@@ -503,7 +515,12 @@ namespace cod5::gs
             case 0x03: gs.uv = static_cast<uint32_t>(value); break;
             case 0x04: kickVertex(value & 0xffff, (value >> 16) & 0xffff, (value >> 32) & 0xffffff, (value >> 56) & 0xff, false); break;
             case 0x05: kickVertex(value & 0xffff, (value >> 16) & 0xffff, static_cast<uint32_t>(value >> 32), gs.fog, false); break;
-            case 0x06: gs.tex0[0] = value; cod5::tex::loadClut(value); break;
+            case 0x06:
+                if (g_seqFrame && value != gs.tex0[0])
+                    std::printf("[cod5:vifseq] TEX0 %016llx\n", (unsigned long long)value);
+                gs.tex0[0] = value;
+                cod5::tex::loadClut(value);
+                break;
             case 0x07: gs.tex0[1] = value; cod5::tex::loadClut(value); break;
             case 0x1c: cod5::tex::setTexclut(value); break;
             case 0x08: gs.clamp[0] = value; break;
@@ -741,6 +758,8 @@ namespace cod5::gs
             const size_t end = all ? p.data.size() : path3PacketEnd(p.at);
             const size_t from = p.at;
             p.at = end;
+            if (g_seqFrame)
+                std::printf("[cod5:vifseq] PATH3 qwords %zu..%zu of %zu\n", from, end, p.data.size());
             gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, p.data[from + i].data(), 16); },
                       static_cast<uint32_t>(end - from));
             if (p.at >= p.data.size())
@@ -898,7 +917,16 @@ namespace cod5::gs
                                 (unsigned long long)d.material.tex0, d.material.textured, d.material.blendA, d.material.blendB,
                                 d.material.blendC, d.material.blendD, d.material.colourMask, d.material.depthTest,
                                 d.material.depthWrite, d.clip[0], d.clip[1], d.clip[2], d.clip[3], d.texture ? "" : " (no texture)");
-                    std::printf("[cod5:draw]       frame %016llx\n", (unsigned long long)d.frame);
+                    {
+                        float f0 = 1e9f, f1 = -1e9f;
+                        for (const auto &x : d.vertices)
+                        {
+                            f0 = std::min(f0, x.fog); f1 = std::max(f1, x.fog);
+                        }
+                        std::printf("[cod5:draw]       frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f\n", (unsigned long long)d.frame,
+                                    (unsigned long long)d.test, (unsigned long long)d.zbuf,
+                                    d.material.fog, d.material.fogColour, f0, f1);
+                    }
                     // COD5_DRAW_VERTS=<n>: the first n vertices of each draw (x, y, z, q, u, v, rgba).
                     static const int verts = std::getenv("COD5_DRAW_VERTS") ? std::atoi(std::getenv("COD5_DRAW_VERTS")) : 0;
                     for (int k = 0; k < verts && k < static_cast<int>(d.vertices.size()); ++k)
