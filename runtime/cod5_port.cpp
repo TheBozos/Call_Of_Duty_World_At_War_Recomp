@@ -57,6 +57,7 @@ namespace cod5
     {
         cod5::gs::install(r, libraries, rt.memory.ram(), &rt);
         cod5::installModuleLoads(r);
+        cod5::installSif(r);
         r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
         r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play
         r.registerFunction(0x427ae0, cdDiskReadyNew); // libcdvd 3.1's new sceCdDiskReady

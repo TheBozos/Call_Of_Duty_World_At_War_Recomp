@@ -14,6 +14,8 @@ namespace cod5
     void installAudio(bozo::libs::Libraries &libraries, uint8_t *eeRam);
     // sceSifLoadModuleBuffer: the module named from the bytes the game sent to IOP memory.
     void installModuleLoads(bozo::port::Registry &registry);
+    // The game's EE RPC servers the IOP modules call (runtime/cod5_sif.cpp).
+    void installSif(bozo::port::Registry &registry);
     // The port's save-state section: the IOP modules' host.
     void installState(bozo::state::Sections &sections);
 } // namespace cod5
