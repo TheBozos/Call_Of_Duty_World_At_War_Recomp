@@ -98,6 +98,25 @@ namespace cod5::vu1
 
     // ITOF / FTOI in the host's arithmetic for the fast path: fixed point with `frac` fraction bits to float; float to
     // fixed point, truncated toward zero and held to the int32 range as the PS2's FTOI saturates.
+    // The flags of a fast FMAC result, as bozo/ops_vu0.h's setFlags sets them but for underflow and overflow (clear): the
+    // MAC's Z (bits 0-3, x = bit 3) and S (4-7) of the fields written, the status's Z / S (bits 0, 1) and their sticky
+    // copies (6, 7). What Asura's programs read (FMAND, FSAND 0x2: clip and facing tests).
+    inline void fastFlags(R5900Context *ctx, const Vec &v, uint32_t dest)
+    {
+        uint32_t mac = 0;
+        for (int k = 0; k < 4; ++k)
+            if (bozo::vu0::fieldOn(dest, k))
+            {
+                const uint32_t bit = 3u - static_cast<uint32_t>(k);
+                if ((v.u[k] & 0x7FFFFFFFu) == 0)
+                    mac |= 1u << bit;
+                if (v.u[k] >> 31)
+                    mac |= 1u << (bit + 4);
+            }
+        ctx->vu0_mac = mac;
+        const uint32_t st = (mac & 0xFu ? 1u : 0u) | (mac & 0xF0u ? 2u : 0u);
+        ctx->vu0_status = (ctx->vu0_status & ~0xFu) | st | (st << 6);
+    }
     inline void fast_itof(Vec &d, Vec s, uint32_t dest, int frac)
     {
         const __m128 f = _mm_mul_ps(_mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i *>(s.u))),

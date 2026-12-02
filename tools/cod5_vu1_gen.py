@@ -288,8 +288,9 @@ def emit_program(name, mem, labels, lines):
     (cod5_vu1.h, fast_*)."""
     size = (max(mem) + 1) * 8
     # Every pair is an entry: Asura starts its programs (MSCAL) at many places inside an image, set at run time.
-    entries = sorted({0} | {idx * 8 + 16 for idx, (lo, up) in mem.items() if up >> 30 & 1 and idx * 8 + 16 < size}
-                     | {pc for pc in labels if pc < size} | ({idx * 8 for idx in mem} if ALL_ENTRIES else set()))
+    base_entries = ({0} | {idx * 8 + 16 for idx, (lo, up) in mem.items() if up >> 30 & 1 and idx * 8 + 16 < size}
+                    | {pc for pc in labels if pc < size})
+    entries = sorted(base_entries | ({idx * 8 for idx in mem} if ALL_ENTRIES else set()))
     pairs = translate(mem, entries)
     uses_mac = any(p.reads_mac for p in pairs.values())
     uses_p = any(getattr(p, "reads_p", False) or getattr(p, "p_issue", None) or getattr(p, "waitp", False)
@@ -301,25 +302,20 @@ def emit_program(name, mem, labels, lines):
     # subroutine's return lands inside such a window, which pair ran 4 cycles back is not known here: the whole
     # program stays exact. (A JR's target is a subroutine's return, past a BAL / JALR, counted as a target: BoF's
     # programs jump through vi1 only, set by BAL vi1.)
+    # The flags a pair reads (FMAND / FMEQ / FMOR: the MAC flags 4 pairs back; FSAND 0x2 in Asura's programs: the sign
+    # flag of a recent result) need the exact, flag-setting arithmetic only in the pairs just before it: the rest take
+    # the fast path. Where a branch or a subroutine's return lands inside such a window, which pair ran just before is
+    # not known here: the whole program stays exact. (Entries made only so a run-time MSCAL can start anywhere do not
+    # count: a call starting inside a window would see the flags the program before it left.)
+    # The flags a program reads (FMAND / FMEQ / FMOR: the MAC flags 4 pairs back; FSAND 0x2: the status's sign) are
+    # its fields' zero and sign bits in Asura's programs (clip and facing tests). Every pair stays on the fast path and
+    # each fast FMAC operation sets those bits (cod5_vu1.h's fastFlags: MAC Z and S of the fields written, the status's
+    # Z / S and their sticky copies); underflow and overflow, which the fast path does not see, read as clear.
+    track_flags = uses_mac or any(getattr(q, "reads_status", False) for q in pairs.values())
     exact = set()
-    if any(getattr(p, "reads_status", False) for p in pairs.values()):
-        exact = set(pairs)  # FSAND reads the sticky status flags: every pair sets them as the VU does
-    elif uses_mac:
-        targets = set(entries)
-        for q in pairs.values():
-            if q.branch and isinstance(q.branch[1], int):
-                targets.add(q.branch[1])
-            if getattr(q, "returns", False):
-                targets.add(q.pc + 16)
-        for pc, q in pairs.items():
-            if q.reads_mac:
-                window = {pc - 8 * k for k in range(0, 6)}
-                if (window - {pc - 40}) & targets:
-                    exact = set(pairs)
-                    break
-                exact |= window
     fast = re.compile(r"\b(add|sub|mul|madd|msub)\(ctx, ")
     convert = re.compile(r"\b(itof|ftoi)\(")  # (cod5_vu1.h's fast_itof / fast_ftoi)
+    sign_op = re.compile(r"\bfast_(?:add|sub|mul|madd|msub)\((\w+),.*,\s*(\d+)\);\s*$")
     lines += [f"    uint32_t cod5_vu1_{name}(R5900Context *ctx, Vu1Io &io, uint32_t pc)", "    {",
               "        Vec *vf = ctx->vu0_vf;", "        Vec &acc = ctx->vu0_acc;", "        uint32_t *vi = ctx->vi;",
               "        uint32_t q = ctx->vu0_q_bits, qPending = 0, qReadyAt = 0;", "        bool qWaiting = false;",
@@ -361,6 +357,10 @@ def emit_program(name, mem, labels, lines):
             for b in p.ubody:
                 if pc not in exact:
                     b = convert.sub(lambda m: f"fast_{m.group(1)}(", fast.sub(lambda m: f"fast_{m.group(1)}(", b))
+                    if track_flags:
+                        m = sign_op.search(b)
+                        if m:
+                            b += f" fastFlags(ctx, {m.group(1)}, {m.group(2)});"
                 lines.append("            " + b)
             for c in p.commit:
                 if commit_in_upper(c):
