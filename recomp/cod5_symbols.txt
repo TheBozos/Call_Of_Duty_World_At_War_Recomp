@@ -1,4 +1,4 @@
-# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 335 functions.
+# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 336 functions.
 mcHearAlarm 0x244608
 Ascii2Sjis__FUc 0x24e180
 decode_uleb128 0x422fe8
@@ -310,6 +310,7 @@ EIntr 0x43c8c0
 kFindAddress 0x43c978
 FindAddress 0x43c9b8
 InitSystemCallTableAddress 0x43c9d0
+InitSys 0x43cae0
 Copy 0x43cb48
 PatchIsNeeded 0x43cba0
 InitExecPS2 0x43cc08
