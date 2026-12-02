@@ -92,6 +92,13 @@ add_custom_command(OUTPUT ${cod5_vu1_cpp}
   COMMENT "Translating the VU1 microprograms")
 list(APPEND cod5_sources ${cod5_vu1_cpp})
 set_source_files_properties(${cod5_vu1_cpp} PROPERTIES COMPILE_OPTIONS "-O2")
+# The VU0 microprogram (the image Asura's VU0 init sends, 4 entries) as C++ (tools/cod5_vu0_gen.py): Registry::vu0Program.
+set(cod5_vu0_cpp ${cod5_prep}/cod5_vu0_programs.cpp)
+add_custom_command(OUTPUT ${cod5_vu0_cpp}
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/cod5_vu0_gen.py ${cod5_elf} ${cod5_vu0_cpp}
+  DEPENDS ${cod5_elf} ${CMAKE_SOURCE_DIR}/tools/cod5_vu0_gen.py ${CMAKE_SOURCE_DIR}/tools/cod5_vu0_pairs.py
+  COMMENT "Translating the VU0 microprogram")
+list(APPEND cod5_sources ${cod5_vu0_cpp})
 add_custom_target(cod5_generate DEPENDS ${cod5_sources})
 
 add_library(cod5_game STATIC ${cod5_sources})
