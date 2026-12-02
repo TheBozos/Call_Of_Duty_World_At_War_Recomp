@@ -56,6 +56,12 @@ namespace cod5::gs
             uint64_t bitbltbuf = 0, trxpos = 0, trxreg = 0;
             std::vector<uint8_t> image;
             bool imaging = false;
+            // The batch draws into a render target (an auxiliary image targetW x targetH, its GS pixels mapped over the
+            // screen's space), and / or samples one (source: the frame so far or a target), its UVs rescaled from the
+            // texture's declared size to the image's.
+            bool toTarget = false;
+            float targetW = 512, targetH = 448;
+            float uvScale[2] = {1, 1};
             uint32_t imageLeft = 0; // an IMAGE packet's qwords still to come (its data may follow in the next transfer)
             uint32_t rgba = 0x80808080u;
             float s = 0, t = 0, q = 1.0f;
@@ -115,6 +121,32 @@ namespace cod5::gs
             gs.batchOpen = false;
         }
 
+        // Render targets: every frame buffer but the display's (FBP 0) is one of the renderer's auxiliary images, by its
+        // FBP (1..7, then 9..15; 8 is the previous frame), sized by its FBW and its context's SCISSOR when first drawn.
+        struct Target
+        {
+            uint8_t image = 0;
+            uint16_t width = 0, height = 0;
+        };
+        std::map<uint32_t, Target> g_targets; // by FBP
+        Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
+        {
+            auto found = g_targets.find(fbp);
+            if (found != g_targets.end())
+                return &found->second;
+            const size_t n = g_targets.size();
+            if (n >= 14)
+                return nullptr;
+            Target t;
+            t.image = static_cast<uint8_t>(n < 7 ? n + 1 : n + 2);
+            const uint32_t fbw = static_cast<uint32_t>(frame >> 16) & 0x3fu;
+            t.width = static_cast<uint16_t>(std::max(64u, fbw * 64u));
+            t.height = static_cast<uint16_t>(std::min<uint32_t>(((scissor >> 48) & 0x7ffu) + 1u, 1024u));
+            if (trace())
+                std::printf("[cod5:gs] render target FBP %#x: image %u, %ux%u\n", fbp, t.image, t.width, t.height);
+            return &g_targets.emplace(fbp, t).first->second;
+        }
+
         // The material from the GS registers of the primitive's context.
         void openBatch()
         {
@@ -129,6 +161,7 @@ namespace cod5::gs
             std::copy(key, key + 11, gs.batchKey);
             gs.batchOpen = true;
             gs.skip = false;
+            gs.uvScale[0] = gs.uvScale[1] = 1.0f;
             Material m;
             const bool tme = (attr >> 4) & 1, fge = (attr >> 5) & 1, abe = (attr >> 6) & 1;
             m.textured = tme;
@@ -143,13 +176,43 @@ namespace cod5::gs
                                     : tfx == 3 ? Material::TextureFunction::Highlight2
                                                : Material::TextureFunction::Modulate;
                 m.textureAlpha = (tex0 >> 34 & 1u) != 0;
-                gs.texture = cod5::tex::fromTex0(tex0);
-                if (!gs.texture)
+                // A texture at a render target's address (or the frame's, block 0) is that image as drawn so far:
+                // sampled from the renderer, its UVs rescaled from the texture's declared size to the image's.
+                const uint32_t tbp = static_cast<uint32_t>(tex0 & 0x3fffu);
+                const float tw = static_cast<float>(1u << ((tex0 >> 26) & 15u)), th = static_cast<float>(1u << ((tex0 >> 30) & 15u));
+                gs.uvScale[0] = gs.uvScale[1] = 1.0f;
+                bool sampled = false;
+                if (tbp == 0)
                 {
-                    ++gs.missingTextures;
-                    gs.skip = true; // not uploaded (a frame buffer read back, or texels sent another way): not drawn yet
+                    const bozo::render::Screen sc = screen();
+                    m.fromFrame = 1;
+                    m.source = 0;
+                    gs.uvScale[0] = tw / sc.width;
+                    gs.uvScale[1] = th / sc.height;
+                    sampled = true;
                 }
-                m.nearest = ((gs.tex1[c] >> 5) & 1u) == 0;
+                else if ((tbp & 31u) == 0)
+                    if (const auto found = g_targets.find(tbp / 32u); found != g_targets.end())
+                    {
+                        m.fromFrame = 1;
+                        m.source = found->second.image;
+                        gs.uvScale[0] = tw / found->second.width;
+                        gs.uvScale[1] = th / found->second.height;
+                        sampled = true;
+                    }
+                if (sampled)
+                    m.nearest = true; // (the GS reads a target's pixels as texels)
+                else
+                {
+                    gs.texture = cod5::tex::fromTex0(tex0);
+                    if (!gs.texture)
+                    {
+                        ++gs.missingTextures;
+                        gs.skip = true; // not uploaded (texels sent another way): not drawn yet
+                    }
+                }
+                if (!m.fromFrame)
+                    m.nearest = ((gs.tex1[c] >> 5) & 1u) == 0;
                 const uint32_t wms = gs.clamp[c] & 3u, wmt = (gs.clamp[c] >> 2) & 3u;
                 m.clampU = wms == 1;
                 m.clampV = wmt == 1;
@@ -192,11 +255,24 @@ namespace cod5::gs
                     m.colourMask |= 1u << k;
             if (m.colourMask == 0 && !m.depthWrite)
                 gs.skip = true;
-            // Asura draws its frame into FBP 0 (512 wide; Flip shows it). Its other targets in a level: three 128-wide,
-            // alpha-only buffers (FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures) and FBP 0x118 drawn as Z24 (a depth
-            // pass). Those passes are not the screen: skipped until they get render targets of their own.
-            if ((gs.frame[c] & 0x1ffu) != 0)
-                gs.skip = true;
+            // Asura draws its frame into FBP 0 (512 wide; Flip shows it). Its other buffers in a level (three 128-wide
+            // alpha-only ones at FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures; FBP 0x118 drawn as Z24; others) are
+            // render targets: drawn into the renderer's auxiliary images, sampled where a texture reads their address.
+            gs.toTarget = false;
+            if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); fbp != 0)
+            {
+                if (Target *t = targetFor(fbp, gs.frame[c], gs.scissor[c]))
+                {
+                    gs.toTarget = true;
+                    gs.targetW = t->width;
+                    gs.targetH = t->height;
+                    m.target = t->image;
+                    m.targetWidth = t->width;
+                    m.targetHeight = t->height;
+                }
+                else
+                    gs.skip = true;
+            }
             m.directColour = !tme;
             if (fge)
             {
@@ -205,12 +281,14 @@ namespace cod5::gs
             }
             // SCISSOR on the frame, in primitive coordinates.
             const uint64_t sc = gs.scissor[c];
-            const float ox = static_cast<float>(gs.xyoffset[c] & 0xffff) / 16.0f;
-            const float oy = static_cast<float>((gs.xyoffset[c] >> 32) & 0xffff) / 16.0f;
-            gs.clip[0] = ox + static_cast<float>(sc & 0x7ff);
-            gs.clip[2] = ox + static_cast<float>((sc >> 16) & 0x7ff) + 1.0f;
-            gs.clip[1] = oy + static_cast<float>((sc >> 32) & 0x7ff);
-            gs.clip[3] = oy + static_cast<float>((sc >> 48) & 0x7ff) + 1.0f;
+            // (In the screen's space as the vertices are: each context's pixels from the screen's origin, a target's
+            // scaled over it.)
+            const bozo::render::Screen ss = screen();
+            const float kx = gs.toTarget ? ss.width / gs.targetW : 1.0f, ky = gs.toTarget ? ss.height / gs.targetH : 1.0f;
+            gs.clip[0] = ss.originX + kx * static_cast<float>(sc & 0x7ff);
+            gs.clip[2] = ss.originX + kx * (static_cast<float>((sc >> 16) & 0x7ff) + 1.0f);
+            gs.clip[1] = ss.originY + ky * static_cast<float>((sc >> 32) & 0x7ff);
+            gs.clip[3] = ss.originY + ky * (static_cast<float>((sc >> 48) & 0x7ff) + 1.0f);
             gs.material = m;
         }
 
@@ -221,8 +299,15 @@ namespace cod5::gs
             const bozo::render::Screen s = screen();
             Vertex v;
             // Each context's own XYOFFSET, put in the frame's (XYOFFSET_1's) primitive coordinates.
-            v.x = g.x - static_cast<float>(gs.xyoffset[c] & 0xffff) / 16.0f + s.originX;
-            v.y = g.y - static_cast<float>((gs.xyoffset[c] >> 32) & 0xffff) / 16.0f + s.originY;
+            v.x = g.x - static_cast<float>(gs.xyoffset[c] & 0xffff) / 16.0f;
+            v.y = g.y - static_cast<float>((gs.xyoffset[c] >> 32) & 0xffff) / 16.0f;
+            if (gs.toTarget) // a target's pixels over the screen's space (the renderer maps it onto the image)
+            {
+                v.x *= s.width / gs.targetW;
+                v.y *= s.height / gs.targetH;
+            }
+            v.x += s.originX;
+            v.y += s.originY;
             v.z = g.z;
             v.rgba = g.rgba;
             v.fog = g.fog / 255.0f;
@@ -241,6 +326,8 @@ namespace cod5::gs
                 v.v = g.t / q;
                 v.q = q;
             }
+            v.u *= gs.uvScale[0];
+            v.v *= gs.uvScale[1];
             return v;
         }
 
