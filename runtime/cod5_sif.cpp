@@ -119,7 +119,7 @@ namespace cod5
 
     void installSif(bozo::port::Registry &r, bozo::libs::Libraries &libraries, Runtime &runtime)
     {
-        r.registerFunction(kSifRegisterRpc, sifRegisterRpc); // sceSifRegisterRpc
+        r.registerFunction(0x43a418, sifRegisterRpc); // sceSifRegisterRpc (a literal: tools/cod5_overrides_list.py reads it)
         // STREAM.IRX's start-up thread binds 0x12344321 in a loop that never blocks (IOP 0x62640..), as soon as the module
         // starts, long before the game's thread registers the server: on the console the EE runs meanwhile, here a
         // native task that never blocks stops the run. So the service is bindable from the start; a call before the

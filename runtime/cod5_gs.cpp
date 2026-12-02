@@ -653,7 +653,7 @@ namespace cod5::gs
         r.setClearColour(0);
         r.beginFrame(screen());
         g_open = true;
-        registry.registerFunction(kAsuraEndFrame, endFrame);
+        registry.registerFunction(0x259618, endFrame); // Asura's end of frame (a literal: tools/cod5_overrides_list.py reads it)
         cod5::tex::install(registry);
     }
 } // namespace cod5::gs
