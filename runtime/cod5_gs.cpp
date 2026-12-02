@@ -62,6 +62,9 @@ namespace cod5::gs
             bool toTarget = false;
             float targetW = 512, targetH = 448;
             float uvScale[2] = {1, 1};
+            // The batch scales the frame so far (Cd x As / Cd x FIX with a factor above 1): drawn as the frame sampled and
+            // modulated (0 when not).
+            uint32_t frameScale = 0;
             uint32_t imageLeft = 0; // an IMAGE packet's qwords still to come (its data may follow in the next transfer)
             uint32_t rgba = 0x80808080u;
             float s = 0, t = 0, q = 1.0f;
@@ -218,6 +221,7 @@ namespace cod5::gs
                 m.clampV = wmt == 1;
                 m.useQ = ((attr >> 8) & 1) == 0;
             }
+            gs.frameScale = 0;
             if (abe)
             {
                 const uint64_t a = gs.alpha[c];
@@ -227,6 +231,23 @@ namespace cod5::gs
                 m.blendC = (a >> 4) & 3;
                 m.blendD = (a >> 6) & 3;
                 m.blendFix = static_cast<uint8_t>(a >> 32);
+                // Cd x As + Cs (or x FIX) untextured, the factor above 1: Asura's night brightening (alpha 0xb0 = 1.375 over
+                // the whole frame) has no GPU blend factor (they stop at 1). Drawn instead as the frame so far, sampled and
+                // modulated by the factor (the vertex colour's 0x80 is 1.0, up to 2), opaque; Cs (a few levels) dropped.
+                if (!tme && m.blendA == 1 && m.blendB == 2 && m.blendD == 0 && (m.blendC == 0 || m.blendC == 2) &&
+                    (gs.frame[c] & 0x1ffu) == 0)
+                {
+                    gs.frameScale = m.blendC == 2 ? (static_cast<uint32_t>(m.blendFix) | 0x100u) : 0x200u; // (0x200: As)
+                    m.gsBlend = false;
+                    m.blend = Material::Blend::Opaque;
+                    m.textured = true;
+                    m.directColour = false;
+                    m.textureFunction = Material::TextureFunction::Modulate;
+                    m.textureAlpha = false;
+                    m.fromFrame = 1;
+                    m.source = 0;
+                    m.nearest = true;
+                }
             }
             else
                 m.blend = Material::Blend::Opaque;
@@ -273,7 +294,7 @@ namespace cod5::gs
                 else
                     gs.skip = true;
             }
-            m.directColour = !tme;
+            m.directColour = !tme && !gs.frameScale;
             if (fge)
             {
                 m.fog = true;
@@ -328,6 +349,15 @@ namespace cod5::gs
             }
             v.u *= gs.uvScale[0];
             v.v *= gs.uvScale[1];
+            if (gs.frameScale) // the frame so far at this point, modulated by the blend's factor
+            {
+                v.u = (v.x - s.originX) / s.width;
+                v.v = (v.y - s.originY) / s.height;
+                v.q = 1.0f;
+                const uint32_t k = gs.frameScale == 0x200u ? (g.rgba >> 24) : (gs.frameScale & 0xffu);
+                const uint32_t c8 = std::min<uint32_t>(k, 0xffu);
+                v.rgba = c8 | c8 << 8 | c8 << 16 | 0x80u << 24;
+            }
             return v;
         }
 
