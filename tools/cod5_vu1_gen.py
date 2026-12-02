@@ -20,6 +20,7 @@ import cod5_vu0_pairs as vu0  # noqa: E402
 
 CODE = (0x46d320, 0x480310)  # .vutext: the VU1 packets and their microprograms
 TEXT_BASE, TEXT_OFFSET = 0x100000, 0x80
+ALL_ENTRIES = True  # (Asura's MSCAL targets are computed at run time)
 
 # The EFU: sub-op -> (name, latency in cycles, C++ expression of P's new bits from the source register).
 EFU = {
@@ -286,8 +287,9 @@ def emit_program(name, mem, labels, lines):
     latencies checked where they are read. Programs that never read the MAC flags use the flag-free arithmetic
     (cod5_vu1.h, fast_*)."""
     size = (max(mem) + 1) * 8
+    # Every pair is an entry: Asura starts its programs (MSCAL) at many places inside an image, set at run time.
     entries = sorted({0} | {idx * 8 + 16 for idx, (lo, up) in mem.items() if up >> 30 & 1 and idx * 8 + 16 < size}
-                     | {pc for pc in labels if pc < size})
+                     | {pc for pc in labels if pc < size} | ({idx * 8 for idx in mem} if ALL_ENTRIES else set()))
     pairs = translate(mem, entries)
     uses_mac = any(p.reads_mac for p in pairs.values())
     uses_p = any(getattr(p, "reads_p", False) or getattr(p, "p_issue", None) or getattr(p, "waitp", False)

@@ -55,7 +55,8 @@ namespace cod5::vu1
 
         // The program a call at `from` (a byte address) runs: Asura uploads its images over one another (a 17-pair one over
         // the start of a 2043-pair one), so micro memory as a whole is rarely one image. The program is the image whose
-        // words match micro memory from the called pair to the image's end; cached per micro memory version and entry.
+        // words match micro memory from the called pair to the pair after its E bit; cached per micro memory version and
+        // entry.
         std::map<uint64_t, const Program *> g_byEntry;
         uint64_t g_byEntryGeneration = 0;
 
@@ -73,8 +74,14 @@ namespace cod5::vu1
             for (size_t i = 0; i < kProgramCount && !match; ++i)
             {
                 const Program &p = kPrograms[i];
-                if (p.pairs > pair && p.pairs <= g_vu.microPairs &&
-                    std::memcmp(&g_vu.micro[2u * pair], &p.words[2u * pair], 8u * (p.pairs - pair)) == 0)
+                if (p.pairs <= pair || p.pairs > g_vu.microPairs)
+                    continue;
+                // The run from the called pair to the pair after its E bit (another image may sit further on).
+                uint32_t end = pair;
+                while (end < p.pairs && !((p.words[2u * end + 1u] >> 30) & 1u))
+                    ++end;
+                end = std::min(end + 2u, p.pairs);
+                if (std::memcmp(&g_vu.micro[2u * pair], &p.words[2u * pair], 8u * (end - pair)) == 0)
                     match = &p;
             }
             if (!match)
