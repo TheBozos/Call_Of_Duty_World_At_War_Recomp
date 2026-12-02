@@ -292,6 +292,16 @@ namespace cod5::vu1
     {
         const uint32_t code = w[i++];
         const uint32_t cmd = (code >> 24) & 0x7f, num = (code >> 16) & 0xff, imm = code & 0xffff;
+        // COD5_VU1_TRACE=1: each distinct BASE / OFFSET / ITOP / MSCAL value, with the command before it.
+        static uint32_t lastCode = 0;
+        if (trace() && (cmd == 0x02 || cmd == 0x03 || cmd == 0x04 || cmd == 0x14 || cmd == 0x15))
+        {
+            static std::set<uint64_t> seen;
+            if (seen.insert(uint64_t(cmd) << 32 | imm).second)
+                std::printf("[cod5:vif] %s %#x (code %08x, after %08x)\n",
+                            cmd == 0x02 ? "OFFSET" : cmd == 0x03 ? "BASE" : cmd == 0x04 ? "ITOP" : "MSCAL", imm, code, lastCode);
+        }
+        lastCode = code;
         if (cmd >= 0x60)
             return i + unpack(cmd, num, imm, w + i, size - i);
         switch (cmd)
