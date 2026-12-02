@@ -120,7 +120,7 @@ namespace cod5
         if (!on || !g_libraries)
             return;
         for (auto &[service, handler] : g_libraries->sif.servers)
-            if (wrapped.insert(service).second)
+            if (wrapped.insert(service).second && (std::printf("[cod5:rpc] server %x\n", service), true))
                 handler = [service, from, inner = handler](bozo::libs::Libraries &l, bozo::libs::Guest &g,
                                                           const bozo::libs::NativeRpcRequest &r)
                 {
