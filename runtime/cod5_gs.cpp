@@ -77,6 +77,7 @@ namespace cod5::gs
             Material material;
             std::vector<Vertex> vertices;
             std::shared_ptr<const bozo::render::Texture> texture;
+            uint64_t frame = 0; // FRAME_n it drew into
         };
         std::vector<PendingDraw> g_pending;
 
@@ -103,7 +104,8 @@ namespace cod5::gs
             Gs &gs = g_gs;
             if (gs.batchOpen && !gs.batch.empty() && !gs.skip)
             {
-                PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture};
+                PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
+                              gs.batchKey[8]};
                 g_pending.push_back(std::move(d));
                 ++gs.batches;
             }
@@ -633,6 +635,7 @@ namespace cod5::gs
                                 (unsigned long long)d.material.tex0, d.material.textured, d.material.blendA, d.material.blendB,
                                 d.material.blendC, d.material.blendD, d.material.colourMask, d.material.depthTest,
                                 d.material.depthWrite, d.clip[0], d.clip[1], d.clip[2], d.clip[3], d.texture ? "" : " (no texture)");
+                    std::printf("[cod5:draw]       frame %016llx\n", (unsigned long long)d.frame);
                 }
             }
             for (PendingDraw &d : g_pending)
