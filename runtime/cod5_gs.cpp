@@ -11,6 +11,7 @@
 // yet: counted (COD5_GS_TRACE=1).
 #include "cod5_gs.h"
 #include "cod5_vu1.h"
+#include "cod5_functions.h"
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
@@ -29,7 +30,7 @@ namespace cod5::gs
         using bozo::render::Material;
         using bozo::render::Vertex;
 
-        constexpr uint32_t kSceGsSyncV = 0x424fd8;
+        constexpr uint32_t kAsuraEndFrame = 0x259618;
 
         int trace()
         {
@@ -558,8 +559,8 @@ namespace cod5::gs
         bool g_open = false;
         uint64_t g_frames = 0;
 
-        // sceGsSyncV(mode): the frame the game sent is published, then the engine's frame end.
-        void syncV(uint8_t *, R5900Context *ctx, Runtime *rt)
+        // The frame the game sent, to the renderer.
+        void publish()
         {
             flush();
             auto &r = bozo::render::Renderer::instance();
@@ -585,7 +586,17 @@ namespace cod5::gs
             ++g_frames;
             r.beginFrame(s);
             g_open = true;
-            bozo::port::callLibrary(rt, ctx, kSceGsSyncV);
+        }
+
+        // Asura's end of frame (0x259618): WaitForDeferredRendering, sceGsSyncV only when its vsync flag (gp - 0x77b8) is
+        // set (it is not: the game paces itself on the CPU's Count, 0x14b330..), Flip (0x258ec8: the display registers,
+        // the draw environment), then the next deferred block sent (0x257ef0). The game's code runs, then the frame's
+        // draws are published and the engine's frame ends.
+        void endFrame(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            func_0x259618(ram, ctx, rt);
+            publish();
+            bozo::port::frameEnd(rt, ctx);
         }
     } // namespace
 
@@ -642,7 +653,7 @@ namespace cod5::gs
         r.setClearColour(0);
         r.beginFrame(screen());
         g_open = true;
-        registry.registerFunction(kSceGsSyncV, syncV);
+        registry.registerFunction(kAsuraEndFrame, endFrame);
         cod5::tex::install(registry);
     }
 } // namespace cod5::gs
