@@ -43,6 +43,11 @@ namespace cod5
         // sceCdDiskReady: the disc image is always ready (2, SCECdComplete).
         void cdDiskReadyNew(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 2); }
 
+        // The VIF resets (VIFn_FBRST = 1, VIFn_ERR = 6: libdev's sceDevVif0Reset / sceDevVif1Reset shape), 0x4258f8 called by
+        // 0x244828 and 0x425930 by 0x264ee8: there is no VIF FIFO to reset (VIF1's codes are followed natively, VU0's
+        // programs run natively).
+        void vifReset(uint8_t *, R5900Context *ctx, Runtime *) { ctx->pc = ctx->r[31].uw[0]; }
+
         bool nativeInstruction(uint8_t *, R5900Context *, Runtime *, uint32_t pc)
         {
             switch (pc)
@@ -61,6 +66,8 @@ namespace cod5
         r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
         r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play
         r.registerFunction(0x427ae0, cdDiskReadyNew); // libcdvd 3.1's new sceCdDiskReady
+        r.registerFunction(0x4258f8, vifReset);       // VIF0 reset
+        r.registerFunction(0x425930, vifReset);       // VIF1 reset
         // Native graphics: every GIF/VIF/GS/graphics DMA register access then stops the run unless it is a native site
         // here. Opt-in (COD5_NATIVE_GRAPHICS=1) until Asura's register sites are all replaced (as JC2_Recomp does);
         // meanwhile BozoEngine's I/O library completes them (STR cleared, D_STAT, the DMAC interrupt) and
