@@ -381,7 +381,11 @@ def emit_program(name, mem, labels, lines):
         if prev is not None and prev.branch:
             target = prev.branch[1]
             go = "goto dispatch;" if isinstance(target, str) else f"goto L_{target:x};"
-            lines.append(f"        if (branchSet) {{ branchSet = false; {go} }}")
+            # A loop that runs away (bad data in VU memory) stops the program and says where (io.fault), rather than
+            # holding the game: a backward or computed jump after 4 million cycles in one call.
+            guard = ("if (cycle > 4000000u) { io.fault = 0x%xu; next = 0x%xu; goto finish; } " % (pc, pc + 8)
+                     if isinstance(target, str) or target <= pc else "")
+            lines.append(f"        if (branchSet) {{ branchSet = false; {guard}{go} }}")
         if p.branch:
             cond, target = p.branch
             to = target if isinstance(target, str) else f"0x{target:x}u"
