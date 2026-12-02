@@ -168,12 +168,16 @@ Found and fixed on the way:
 - GIF: PRE sets PRIM in REGLIST too; an IMAGE packet's data may come in the next transfer; an XGKICK's packet is read
   at the next kick or the program's end.
 
-State now: level 1 loads and runs (~30 frames/s in the offscreen window on the shared machine); the intro's
-letterbox and the HUD (compass, ammo, prompts) draw correctly. The world geometry projects small and plausible near
-the screen's centre, but a few near meshes (w 0.4..3: likely the player's weapon/arms and characters) come out as
-slabs and streaks across the screen: the next thing to read is the skinned-mesh VU1 path (bone matrices / indices).
-Bring-up switches: `COD5_FLAT=1` (each draw flat in its own colour), `COD5_DRAW_AT` + `COD5_DRAW_VERTS`,
-`COD5_VU1_TRACE=1` (per call, and each distinct BASE/OFFSET/ITOP/MSCAL value).
+- **Q timing / FMAC stalls**: the streaks were vertices multiplied by the previous vertex's Q (their X, Y scaled toward
+  the screen's origin while their own Q was right: vu1_473f3c from 0x330 made 1,272 of 22,496 triangles bigger than the
+  screen). The VU stalls on FMAC data hazards, so a DIV lands sooner in instructions than one pair a cycle says; the
+  translator now models those stalls in programs that use Q (a read of a VF register or ACC written less than 4 cycles
+  before waits). After: 14 such triangles, the scene coherent. (`COD5_BIG_TRIANGLES=1` counts them by program and entry.)
+
+State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine); the view turns with the right stick
+(pad script `RRIGHT`, `RUP`...); the night sky box (moon, clouds), the boat's planks and the HUD draw. Still wrong or
+missing: the frames are very dark (the passes into other buffers are skipped: their part of the picture is missing),
+the sky box's edges show, some textures come out in wrong colours (a palette or format), the shadow/stencil passes.
 
 ## Stages
 

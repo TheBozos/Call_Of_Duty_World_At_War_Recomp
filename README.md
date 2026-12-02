@@ -38,7 +38,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Sound and music | ⏳ untested (the modules run; nothing listened to yet) |
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
 | Level 1 loads and runs, HUD | ✅ (offscreen captures, ~30 frames/s) |
-| 3D in levels | 🟡 world geometry drawn; near meshes (weapon / characters) wrong; shadow passes skipped |
+| 3D in levels | 🟡 the scene is coherent and turns with the stick; too dark, some textures in wrong colours, sky box edges show, shadow/effect passes skipped |
 | Gameplay | ⏳ |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | ⏳ |
 | Save states | ⏳ untested |
@@ -55,6 +55,10 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 | Main menu | Campaign |
 |---|---|
 | <img src="docs/screenshots/main_menu.png" width="420"> | <img src="docs/screenshots/campaign.png" width="420"> |
+
+| Level 1, work in progress (night sky box, a boat's planks, the HUD; colours and lighting not right yet) |
+|---|
+| <img src="docs/screenshots/level1_wip.png" width="420"> |
 
 ## Building
 
