@@ -4,6 +4,7 @@
 // call reaches the port's function. Native instruction sites: each `case 0x...u: // native site` is replaced by this
 // handler, inline.
 #include "cod5_port.h"
+#include "cod5_gs.h"
 #include "bozo/ee/dispatcher.h"
 
 #include <cstdio>
@@ -24,8 +25,9 @@ namespace cod5
         }
     } // namespace
 
-    void install(Runtime &, bozo::port::Registry &r)
+    void install(Runtime &rt, bozo::port::Registry &r, bozo::libs::Libraries &libraries)
     {
+        cod5::gs::install(r, libraries, rt.memory.ram(), &rt);
         r.nativeGraphics(&nativeInstruction);
     }
 } // namespace cod5

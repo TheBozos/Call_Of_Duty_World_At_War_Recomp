@@ -1,4 +1,4 @@
-# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 313 functions.
+# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 335 functions.
 mcHearAlarm 0x244608
 Ascii2Sjis__FUc 0x24e180
 decode_uleb128 0x422fe8
@@ -17,7 +17,11 @@ sceGszbufaddr 0x4252f0
 memclr 0x4253c0
 sceDmaReset 0x4253f8
 sceDmaPutEnv 0x4254d8
+scePadInit 0x425968
 scePadPortOpen 0x425d18
+scePadRead 0x426058
+scePadGetState 0x4260d0
+scePadInfoMode 0x426330
 scePadSetMainMode 0x426468
 scePadSetActAlign 0x4265e8
 scePadSetButtonInfo 0x4266c0
@@ -58,6 +62,24 @@ subhour 0x428b48
 AdjustTime 0x428b70
 sceScfGetLocalTimefromRTC 0x428c00
 sceSdRemote 0x428d08
+sceMcInit 0x4290b8
+sceMcGetSlotMax 0x429370
+sceMcOpen 0x429430
+sceMcMkdir 0x429558
+sceMcClose 0x429590
+sceMcSeek 0x429650
+sceMcRead 0x4297e0
+sceMcWrite 0x4298f8
+sceMcSync 0x429a70
+sceMcGetInfo 0x429b90
+sceMcGetDir 0x429d10
+sceMcChdir 0x429ef0
+sceMcFormat 0x42a030
+sceMcDelete 0x42a100
+sceMcFlush 0x42a220
+sceMcRename 0x42a2e8
+sceMcUnformat 0x42a440
+sceMcGetEntSpace 0x42a510
 toupper 0x42bc70
 memcmp 0x42bc90
 memcpy 0x42bd24

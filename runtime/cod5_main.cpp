@@ -105,7 +105,7 @@ int main(int argc, char **argv)
     cod5::installAudio(host.libraries(), d.runtime().memory.ram());
     d.setFunctions(cod5_function_table, cod5_function_count, cod5_resume_table, cod5_resume_count);
     bozo::port::Registry registry;
-    cod5::install(d.runtime(), registry);
+    cod5::install(d.runtime(), registry, host.libraries());
     cod5::installState(*host.stateSections());
     std::string error;
     if (!host.setUp(d, cod5_external_table, cod5_external_count, &registry, error))

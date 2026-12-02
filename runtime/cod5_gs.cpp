@@ -1,0 +1,652 @@
+// Call of Duty: World at War's drawing, read natively from what the game sends (from Breath_Of_Fire_Dragon_Quarter_Recomp's
+// runtime/bofdq_gs.cpp).
+//
+// Asura's deferred renderer (Asura_PS2_DeferredRendering, 0x257ca8..0x258470) fills eight rotating DMA blocks and starts
+// them itself through the DMA controller's registers, not libdma: SendDeferredRenderingBlock (0x257ef0) writes D2_TADR
+// and D2_CHCR = 0x105 (a GIF chain) and D1_TADR, D_STAT and D1_CHCR = 0x1c5 (a VIF1 chain, TTE, its completion
+// interrupt on). There is no GS, VIF or DMA controller here: those stores are native sites (runtime/cod5_port.cpp) that
+// walk the chain in EE memory as the DMA would, follow the VIF codes (DIRECT packets drawn, UNPACK/MPG stepped over) and
+// the GIF packets' register writes as the GS would, each primitive a native renderer draw; the VIF1 chain's completion
+// is the DMAC interrupt the game's handler waits for. sceGsSyncV publishes the frame. VU1 programs (MSCAL) are not run
+// yet: counted (COD5_GS_TRACE=1).
+#include "cod5_gs.h"
+
+#include "bozo/ee/dispatcher.h"
+#include "bozo/libs/libraries.h"
+#include "bozo/render/renderer.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace cod5::gs
+{
+    namespace
+    {
+        using bozo::render::Material;
+        using bozo::render::Vertex;
+
+        constexpr uint32_t kSceGsSyncV = 0x424fd8;
+
+        int trace()
+        {
+            static const int level = [] { const char *e = std::getenv("COD5_GS_TRACE"); return e ? std::atoi(e) : 0; }();
+            return level;
+        }
+
+        struct GsVertex
+        {
+            float x, y, z, s, t, q, u, v, fog;
+            uint32_t rgba;
+        };
+
+        struct Gs
+        {
+            uint64_t prim = 0;
+            uint64_t tex0[2] = {}, tex1[2] = {}, clamp[2] = {}, alpha[2] = {}, test[2] = {}, zbuf[2] = {}, frame[2] = {};
+            uint64_t xyoffset[2] = {static_cast<uint64_t>(1728 * 16) | static_cast<uint64_t>(1824 * 16) << 32,
+                                    static_cast<uint64_t>(1728 * 16) | static_cast<uint64_t>(1824 * 16) << 32};
+            uint64_t scissor[2] = {0x01bf0000027f0000ull, 0x01bf0000027f0000ull};
+            uint64_t fogcol = 0, texa = 0, prmodecont = 1, prmode = 0;
+            uint64_t bitbltbuf = 0, trxpos = 0, trxreg = 0;
+            std::vector<uint8_t> image;
+            bool imaging = false;
+            uint32_t rgba = 0x80808080u;
+            float s = 0, t = 0, q = 1.0f;
+            uint32_t uv = 0, fog = 0xff;
+            GsVertex queue[3];
+            int queued = 0;
+            uint64_t batchKey[11] = {};
+            bool batchOpen = false, skip = false;
+            Material material;
+            std::shared_ptr<const bozo::render::Texture> texture;
+            std::vector<Vertex> batch;
+            float clip[4] = {};
+            // Per frame, for the trace.
+            uint64_t triangles = 0, batches = 0, missingTextures = 0, uploads = 0, vu1Calls = 0, sends = 0;
+        } g_gs;
+
+        struct PendingDraw
+        {
+            float clip[4];
+            Material material;
+            std::vector<Vertex> vertices;
+            std::shared_ptr<const bozo::render::Texture> texture;
+        };
+        std::vector<PendingDraw> g_pending;
+
+        // The context the primitive draws with (PRIM.CTXT, or PRMODE's when PRMODECONT says so).
+        int context() { return static_cast<int>(((g_gs.prmodecont & 1) ? g_gs.prim : g_gs.prmode) >> 9 & 1); }
+        // The primitive's attributes (IIP, TME, FGE, ABE, AA1, FST, CTXT, FIX): PRIM's or PRMODE's.
+        uint64_t attributes() { return (g_gs.prmodecont & 1) ? g_gs.prim : g_gs.prmode; }
+
+        bozo::render::Screen screen()
+        {
+            // The frame is 640 x 448 (sceGsResetGraph: interlaced, frame mode), drawn around XYOFFSET_1.
+            bozo::render::Screen s;
+            s.originX = static_cast<float>(g_gs.xyoffset[0] & 0xffff) / 16.0f;
+            s.originY = static_cast<float>((g_gs.xyoffset[0] >> 32) & 0xffff) / 16.0f;
+            s.width = 640.0f;
+            s.height = 448.0f;
+            return s;
+        }
+
+        void flush()
+        {
+            Gs &gs = g_gs;
+            if (gs.batchOpen && !gs.batch.empty() && !gs.skip)
+            {
+                PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture};
+                g_pending.push_back(std::move(d));
+                ++gs.batches;
+            }
+            gs.batch.clear();
+            gs.batchOpen = false;
+        }
+
+        // The material from the GS registers of the primitive's context.
+        void openBatch()
+        {
+            Gs &gs = g_gs;
+            const int c = context();
+            const uint64_t attr = attributes();
+            const uint64_t key[11] = {attr & 0x7f8, gs.tex0[c], gs.tex1[c], gs.clamp[c], gs.alpha[c], gs.test[c], gs.zbuf[c],
+                                      gs.fogcol, gs.frame[c], gs.scissor[c], gs.xyoffset[c]};
+            if (gs.batchOpen && std::equal(key, key + 11, gs.batchKey))
+                return;
+            flush();
+            std::copy(key, key + 11, gs.batchKey);
+            gs.batchOpen = true;
+            gs.skip = false;
+            Material m;
+            const bool tme = (attr >> 4) & 1, fge = (attr >> 5) & 1, abe = (attr >> 6) & 1;
+            m.textured = tme;
+            gs.texture = nullptr;
+            if (tme)
+            {
+                const uint64_t tex0 = gs.tex0[c];
+                m.tex0 = tex0;
+                const uint32_t tfx = static_cast<uint32_t>(tex0 >> 35 & 3u);
+                m.textureFunction = tfx == 1 ? Material::TextureFunction::Decal
+                                    : tfx == 2 ? Material::TextureFunction::Highlight
+                                    : tfx == 3 ? Material::TextureFunction::Highlight2
+                                               : Material::TextureFunction::Modulate;
+                m.textureAlpha = (tex0 >> 34 & 1u) != 0;
+                gs.texture = cod5::tex::fromTex0(tex0);
+                if (!gs.texture)
+                {
+                    ++gs.missingTextures;
+                    gs.skip = true; // not uploaded (a frame buffer read back, or texels sent another way): not drawn yet
+                }
+                m.nearest = ((gs.tex1[c] >> 5) & 1u) == 0;
+                const uint32_t wms = gs.clamp[c] & 3u, wmt = (gs.clamp[c] >> 2) & 3u;
+                m.clampU = wms == 1;
+                m.clampV = wmt == 1;
+                m.useQ = ((attr >> 8) & 1) == 0;
+            }
+            if (abe)
+            {
+                const uint64_t a = gs.alpha[c];
+                m.gsBlend = true;
+                m.blendA = a & 3;
+                m.blendB = (a >> 2) & 3;
+                m.blendC = (a >> 4) & 3;
+                m.blendD = (a >> 6) & 3;
+                m.blendFix = static_cast<uint8_t>(a >> 32);
+            }
+            else
+                m.blend = Material::Blend::Opaque;
+            const uint64_t test = gs.test[c];
+            if (test & 1u)
+            {
+                m.alphaTest = true;
+                m.alphaFunc = static_cast<Material::AlphaFunc>((test >> 1) & 7u);
+                m.alphaRef = static_cast<uint8_t>(test >> 4);
+            }
+            const bool zte = (test >> 16) & 1u;
+            const uint32_t ztst = (test >> 17) & 3u;
+            m.depthTest = zte && ztst >= 2;
+            m.depthGreater = ztst == 3;
+            m.depthWrite = zte && ((gs.zbuf[c] >> 32) & 1u) == 0;
+            const uint32_t fbmsk = static_cast<uint32_t>(gs.frame[c] >> 32);
+            m.colourMask = 0;
+            for (int k = 0; k < 4; ++k)
+                if (((fbmsk >> (8 * k)) & 0xffu) != 0xffu)
+                    m.colourMask |= 1u << k;
+            if (m.colourMask == 0 && !m.depthWrite)
+                gs.skip = true;
+            m.directColour = !tme;
+            if (fge)
+            {
+                m.fog = true;
+                m.fogColour = static_cast<uint32_t>(gs.fogcol & 0xffffffu);
+            }
+            // SCISSOR on the frame, in primitive coordinates.
+            const uint64_t sc = gs.scissor[c];
+            const float ox = static_cast<float>(gs.xyoffset[c] & 0xffff) / 16.0f;
+            const float oy = static_cast<float>((gs.xyoffset[c] >> 32) & 0xffff) / 16.0f;
+            gs.clip[0] = ox + static_cast<float>(sc & 0x7ff);
+            gs.clip[2] = ox + static_cast<float>((sc >> 16) & 0x7ff) + 1.0f;
+            gs.clip[1] = oy + static_cast<float>((sc >> 32) & 0x7ff);
+            gs.clip[3] = oy + static_cast<float>((sc >> 48) & 0x7ff) + 1.0f;
+            gs.material = m;
+        }
+
+        Vertex toVertex(const GsVertex &g)
+        {
+            Gs &gs = g_gs;
+            const int c = context();
+            const bozo::render::Screen s = screen();
+            Vertex v;
+            // Each context's own XYOFFSET, put in the frame's (XYOFFSET_1's) primitive coordinates.
+            v.x = g.x - static_cast<float>(gs.xyoffset[c] & 0xffff) / 16.0f + s.originX;
+            v.y = g.y - static_cast<float>((gs.xyoffset[c] >> 32) & 0xffff) / 16.0f + s.originY;
+            v.z = g.z;
+            v.rgba = g.rgba;
+            v.fog = g.fog / 255.0f;
+            if ((attributes() >> 8) & 1) // FST: UV in texels
+            {
+                const float tw = static_cast<float>(1u << ((gs.tex0[c] >> 26) & 15u));
+                const float th = static_cast<float>(1u << ((gs.tex0[c] >> 30) & 15u));
+                v.u = g.u / tw;
+                v.v = g.v / th;
+                v.q = 1.0f;
+            }
+            else
+            {
+                const float q = g.q != 0.0f ? g.q : 1.0f;
+                v.u = g.s / q;
+                v.v = g.t / q;
+                v.q = q;
+            }
+            return v;
+        }
+
+        void triangle(const GsVertex &a, const GsVertex &b, const GsVertex &c)
+        {
+            openBatch();
+            for (const GsVertex *g : {&a, &b, &c})
+                g_gs.batch.push_back(toVertex(*g));
+            ++g_gs.triangles;
+        }
+
+        // A vertex kick (XYZ2 / XYZF2; adc: XYZ3 / XYZF3, queued with no draw): the primitive assembled as the GS does.
+        void kickVertex(uint32_t x, uint32_t y, uint32_t z, uint32_t fog, bool adc)
+        {
+            Gs &gs = g_gs;
+            const GsVertex v{static_cast<float>(x) / 16.0f, static_cast<float>(y) / 16.0f, static_cast<float>(z), gs.s, gs.t, gs.q,
+                             static_cast<float>(gs.uv & 0x3fff) / 16.0f, static_cast<float>((gs.uv >> 16) & 0x3fff) / 16.0f,
+                             static_cast<float>(fog), gs.rgba};
+            const bool flat = ((attributes() >> 3) & 1) == 0; // IIP 0: the last vertex's colour for the whole primitive
+            switch (gs.prim & 7u)
+            {
+            case 3: // triangles
+                gs.queue[gs.queued++] = v;
+                if (gs.queued == 3)
+                {
+                    if (!adc)
+                    {
+                        GsVertex a = gs.queue[0], b = gs.queue[1];
+                        if (flat)
+                            a.rgba = b.rgba = v.rgba;
+                        triangle(a, b, gs.queue[2]);
+                    }
+                    gs.queued = 0;
+                }
+                break;
+            case 4: // strip
+                if (gs.queued == 3)
+                {
+                    gs.queue[0] = gs.queue[1];
+                    gs.queue[1] = gs.queue[2];
+                    gs.queued = 2;
+                }
+                gs.queue[gs.queued++] = v;
+                if (gs.queued == 3 && !adc)
+                {
+                    GsVertex a = gs.queue[0], b = gs.queue[1];
+                    if (flat)
+                        a.rgba = b.rgba = v.rgba;
+                    triangle(a, b, gs.queue[2]);
+                }
+                break;
+            case 5: // fan
+                if (gs.queued == 3)
+                {
+                    gs.queue[1] = gs.queue[2];
+                    gs.queued = 2;
+                }
+                gs.queue[gs.queued++] = v;
+                if (gs.queued == 3 && !adc)
+                {
+                    GsVertex a = gs.queue[0], b = gs.queue[1];
+                    if (flat)
+                        a.rgba = b.rgba = v.rgba;
+                    triangle(a, b, gs.queue[2]);
+                }
+                break;
+            case 6: // sprite: two corners
+                gs.queue[gs.queued++] = v;
+                if (gs.queued == 2)
+                {
+                    if (!adc)
+                    {
+                        const GsVertex &a = gs.queue[0], &b = gs.queue[1];
+                        GsVertex tl = a, tr = a, bl = a, br = b;
+                        tr.x = b.x; tr.s = b.s; tr.u = b.u;
+                        bl.y = b.y; bl.t = b.t; bl.v = b.v;
+                        tl.rgba = tr.rgba = bl.rgba = b.rgba;
+                        tl.z = tr.z = bl.z = b.z;
+                        tl.q = tr.q = bl.q = br.q = b.q;
+                        triangle(tl, tr, bl);
+                        triangle(tr, br, bl);
+                    }
+                    gs.queued = 0;
+                }
+                break;
+            default: // points and lines: not drawn yet
+                gs.queued = 0;
+                break;
+            }
+        }
+
+        void setPrim(uint64_t value)
+        {
+            g_gs.prim = value & 0x7ff;
+            g_gs.queued = 0;
+        }
+
+        void writeRegister(uint32_t reg, uint64_t value)
+        {
+            Gs &gs = g_gs;
+            switch (reg)
+            {
+            case 0x00: setPrim(value); break;
+            case 0x01: gs.rgba = static_cast<uint32_t>(value); { const uint32_t q = static_cast<uint32_t>(value >> 32); std::memcpy(&gs.q, &q, 4); } break;
+            case 0x02: { const uint32_t s = static_cast<uint32_t>(value), t = static_cast<uint32_t>(value >> 32); std::memcpy(&gs.s, &s, 4); std::memcpy(&gs.t, &t, 4); } break;
+            case 0x03: gs.uv = static_cast<uint32_t>(value); break;
+            case 0x04: kickVertex(value & 0xffff, (value >> 16) & 0xffff, (value >> 32) & 0xffffff, (value >> 56) & 0xff, false); break;
+            case 0x05: kickVertex(value & 0xffff, (value >> 16) & 0xffff, static_cast<uint32_t>(value >> 32), gs.fog, false); break;
+            case 0x06: gs.tex0[0] = value; cod5::tex::loadClut(value); break;
+            case 0x07: gs.tex0[1] = value; cod5::tex::loadClut(value); break;
+            case 0x1c: cod5::tex::setTexclut(value); break;
+            case 0x08: gs.clamp[0] = value; break;
+            case 0x09: gs.clamp[1] = value; break;
+            case 0x0a: gs.fog = static_cast<uint32_t>(value >> 56); break;
+            case 0x0c: kickVertex(value & 0xffff, (value >> 16) & 0xffff, (value >> 32) & 0xffffff, (value >> 56) & 0xff, true); break;
+            case 0x0d: kickVertex(value & 0xffff, (value >> 16) & 0xffff, static_cast<uint32_t>(value >> 32), gs.fog, true); break;
+            case 0x14: gs.tex1[0] = value; break;
+            case 0x15: gs.tex1[1] = value; break;
+            case 0x18: gs.xyoffset[0] = value; break;
+            case 0x19: gs.xyoffset[1] = value; break;
+            case 0x1a: gs.prmodecont = value; break;
+            case 0x1b: gs.prmode = value; break;
+            case 0x3b: gs.texa = value; cod5::tex::setTexa(value); break;
+            case 0x3d: gs.fogcol = value; break;
+            case 0x40: gs.scissor[0] = value; break;
+            case 0x41: gs.scissor[1] = value; break;
+            case 0x42: gs.alpha[0] = value; break;
+            case 0x43: gs.alpha[1] = value; break;
+            case 0x47: gs.test[0] = value; break;
+            case 0x48: gs.test[1] = value; break;
+            case 0x4c: gs.frame[0] = value; break;
+            case 0x4d: gs.frame[1] = value; break;
+            case 0x4e: gs.zbuf[0] = value; break;
+            case 0x4f: gs.zbuf[1] = value; break;
+            case 0x50: gs.bitbltbuf = value; break;
+            case 0x51: gs.trxpos = value; break;
+            case 0x52: gs.trxreg = value; break;
+            case 0x53: // TRXDIR: host to local starts an IMAGE transfer; local to local copies between kept images
+                gs.image.clear();
+                gs.imaging = (value & 3) == 0;
+                if ((value & 3) == 2 && !cod5::tex::copyLocal(gs.bitbltbuf, gs.trxpos, gs.trxreg) && trace())
+                    std::printf("[cod5:gs] local->local bitbltbuf %016llx trxpos %016llx trxreg %016llx not made\n",
+                                (unsigned long long)gs.bitbltbuf, (unsigned long long)gs.trxpos, (unsigned long long)gs.trxreg);
+                break;
+            default: break; // TEXFLUSH, TEX2, TEXCLUT, MIPTBP, DIMX, DTHE, COLCLAMP, PABE, FBA, SIGNAL, FINISH, LABEL...
+            }
+        }
+
+        // One GIF stream of `count` qwords (get(i, q): the i-th). Returns the qwords read.
+        template <typename Get>
+        uint32_t gifStream(Get get, uint32_t count)
+        {
+            Gs &gs = g_gs;
+            uint32_t at = 0;
+            for (int guard = 0; guard < 1 << 20 && at < count; ++guard)
+            {
+                uint64_t tag[2];
+                get(at++, tag);
+                const uint32_t nloop = tag[0] & 0x7fff;
+                const bool pre = (tag[0] >> 46) & 1;
+                const uint32_t flg = (tag[0] >> 58) & 3;
+                uint32_t nreg = (tag[0] >> 60) & 15;
+                if (!nreg)
+                    nreg = 16;
+                if (pre && flg == 0)
+                    setPrim((tag[0] >> 47) & 0x7ff);
+                if (flg == 0) // PACKED
+                {
+                    for (uint32_t l = 0; l < nloop && at < count; ++l)
+                        for (uint32_t r = 0; r < nreg && at < count; ++r)
+                        {
+                            uint64_t q[2];
+                            get(at++, q);
+                            const uint32_t reg = (tag[1] >> (4 * r)) & 15;
+                            const uint32_t w0 = static_cast<uint32_t>(q[0]), w1 = static_cast<uint32_t>(q[0] >> 32);
+                            const uint32_t w2 = static_cast<uint32_t>(q[1]), w3 = static_cast<uint32_t>(q[1] >> 32);
+                            switch (reg)
+                            {
+                            case 0x0: setPrim(q[0]); break;
+                            case 0x1: gs.rgba = (w0 & 0xff) | (w1 & 0xff) << 8 | (w2 & 0xff) << 16 | (w3 & 0xff) << 24; break;
+                            case 0x2: std::memcpy(&gs.s, &w0, 4); std::memcpy(&gs.t, &w1, 4); std::memcpy(&gs.q, &w2, 4); break;
+                            case 0x3: gs.uv = (w0 & 0x3fff) | (w1 & 0x3fff) << 16; break;
+                            case 0x4: kickVertex(w0 & 0xffff, w1 & 0xffff, (w2 >> 4) & 0xffffff, (w3 >> 4) & 0xff, (w3 >> 15) & 1); break;
+                            case 0x5: kickVertex(w0 & 0xffff, w1 & 0xffff, w2, gs.fog, (w3 >> 15) & 1); break;
+                            case 0xa: gs.fog = (w3 >> 4) & 0xff; break;
+                            case 0xc: kickVertex(w0 & 0xffff, w1 & 0xffff, (w2 >> 4) & 0xffffff, (w3 >> 4) & 0xff, true); break;
+                            case 0xd: kickVertex(w0 & 0xffff, w1 & 0xffff, w2, gs.fog, true); break;
+                            case 0xe: writeRegister(w2 & 0xff, q[0]); break;
+                            case 0xf: break;
+                            default: writeRegister(reg, q[0]); break;
+                            }
+                        }
+                }
+                else if (flg == 1) // REGLIST
+                {
+                    const uint32_t words = nloop * nreg;
+                    for (uint32_t k = 0; k < words && at < count; k += 2)
+                    {
+                        uint64_t q[2];
+                        get(at++, q);
+                        writeRegister((tag[1] >> (4 * (k % nreg))) & 15, q[0]);
+                        if (k + 1 < words)
+                            writeRegister((tag[1] >> (4 * ((k + 1) % nreg))) & 15, q[1]);
+                    }
+                }
+                else // IMAGE: texels for local memory after TRXDIR, kept as an upload once the rectangle is complete
+                {
+                    for (uint32_t l = 0; l < nloop && at < count; ++l)
+                    {
+                        uint64_t q[2];
+                        get(at++, q);
+                        if (gs.imaging)
+                            gs.image.insert(gs.image.end(), reinterpret_cast<const uint8_t *>(q), reinterpret_cast<const uint8_t *>(q) + 16);
+                    }
+                    if (gs.imaging)
+                    {
+                        const uint32_t psm = (gs.bitbltbuf >> 56) & 0x3f;
+                        const uint32_t bpp = psm == 0 ? 32 : psm == 1 ? 24 : (psm == 2 || psm == 0xa) ? 16 : psm == 0x13 ? 8 : psm == 0x14 ? 4 : 32;
+                        const uint64_t need = ((gs.trxreg & 0xfff) * ((gs.trxreg >> 32) & 0xfff) * bpp + 7) / 8;
+                        if (gs.image.size() >= need)
+                        {
+                            cod5::tex::upload(gs.bitbltbuf, gs.trxpos, gs.trxreg, gs.image.data(), gs.image.size());
+                            ++gs.uploads;
+                            gs.imaging = false;
+                            gs.image.clear();
+                        }
+                    }
+                }
+            }
+            return at;
+        }
+
+        const uint8_t *qwordAt(uint8_t *ram, uint8_t *spr, uint32_t address)
+        {
+            return (address & 0x80000000u) ? spr + (address & 0x3ff0u) : ram + (address & 0x1fffff0u);
+        }
+
+        // A source chain's tags and data in transfer order: (tag qword address or 0, data qword addresses).
+        template <typename Tag, typename Data>
+        void walkChain(uint8_t *ram, uint8_t *spr, uint32_t tagAddress, Tag onTag, Data onData)
+        {
+            uint32_t stack[2] = {}, depth = 0, at = tagAddress;
+            auto data = [&](uint32_t address, uint32_t qwc)
+            {
+                for (uint32_t k = 0; k < qwc; ++k)
+                    onData(qwordAt(ram, spr, address + 16 * k));
+            };
+            for (int guard = 0; guard < 1 << 16; ++guard)
+            {
+                uint32_t t[4];
+                std::memcpy(t, qwordAt(ram, spr, at), 16);
+                const uint32_t qwc = t[0] & 0xffff, id = (t[0] >> 28) & 7, addr = t[1];
+                onTag(t);
+                bool end = false;
+                switch (id)
+                {
+                case 0: data(addr, qwc); end = true; break;                       // refe
+                case 1: data(at + 16, qwc); at += 16 + 16 * qwc; break;            // cnt
+                case 2: data(at + 16, qwc); at = addr; break;                      // next
+                case 3: case 4: data(addr, qwc); at += 16; break;                  // ref, refs
+                case 5:                                                            // call
+                    data(at + 16, qwc);
+                    if (depth < 2)
+                        stack[depth++] = at + 16 + 16 * qwc;
+                    at = addr;
+                    break;
+                case 6:                                                            // ret
+                    data(at + 16, qwc);
+                    if (depth)
+                        at = stack[--depth];
+                    else
+                        end = true;
+                    break;
+                default: data(at + 16, qwc); end = true; break;                    // end
+                }
+                if (end)
+                    break;
+            }
+        }
+
+        // A chain to the GIF (PATH3): its data, one GIF stream.
+        void gifChain(uint8_t *ram, uint8_t *spr, uint32_t tag)
+        {
+            std::vector<const uint8_t *> qwords;
+            walkChain(ram, spr, tag, [](const uint32_t *) {}, [&](const uint8_t *q) { qwords.push_back(q); });
+            gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i], 16); }, static_cast<uint32_t>(qwords.size()));
+        }
+
+        // A chain to VIF1 (TTE: each tag's upper two words are VIF codes): the codes followed, DIRECT packets drawn.
+        void vifChain(uint8_t *ram, uint8_t *spr, uint32_t tag)
+        {
+            // The stream as words, each tag's two VIF words in their place (words 2 and 3 of a qword) so DIRECT's data
+            // stays qword-aligned.
+            std::vector<uint32_t> w;
+            walkChain(
+                ram, spr, tag,
+                [&](const uint32_t *t)
+                {
+                    w.push_back(0);
+                    w.push_back(0);
+                    w.push_back(t[2]);
+                    w.push_back(t[3]);
+                },
+                [&](const uint8_t *q)
+                {
+                    uint32_t v[4];
+                    std::memcpy(v, q, 16);
+                    w.insert(w.end(), v, v + 4);
+                });
+            uint32_t cl = 1, wl = 1;
+            size_t i = 2; // (the first tag's VIF words)
+            while (i < w.size())
+            {
+                const uint32_t code = w[i++];
+                const uint32_t cmd = (code >> 24) & 0x7f, num = (code >> 16) & 0xff, imm = code & 0xffff;
+                if (cmd >= 0x60) // UNPACK: stepped over (VU1's data, for its programs)
+                {
+                    const uint32_t vn = (cmd >> 2) & 3, vl = cmd & 3;
+                    const uint32_t n = num ? num : 256;
+                    uint32_t vectors = n;
+                    if (wl > cl)
+                        vectors = cl * (n / wl) + std::min(n % wl, cl);
+                    const uint32_t bits = (32u >> vl) * (vn + 1) * vectors;
+                    i += (bits + 31) / 32;
+                    continue;
+                }
+                switch (cmd)
+                {
+                case 0x01: cl = imm & 0xff; wl = (imm >> 8) & 0xff; if (!wl) wl = 256; break; // STCYCL
+                case 0x14: case 0x15: case 0x17: ++g_gs.vu1Calls; break; // MSCAL, MSCALF, MSCNT: VU1 programs (not run)
+                case 0x20: i += 1; break; // STMASK
+                case 0x30: case 0x31: i += 4; break; // STROW, STCOL
+                case 0x4a: i += static_cast<size_t>(num ? num : 256) * 2; break; // MPG
+                case 0x50: case 0x51: // DIRECT, DIRECTHL: a GIF stream of imm qwords (0: 65536)
+                {
+                    i = (i + 3) & ~size_t(3);
+                    const uint32_t qwc = imm ? imm : 0x10000;
+                    const uint32_t have = static_cast<uint32_t>(std::min<size_t>(qwc, (w.size() - i) / 4));
+                    const size_t start = i;
+                    gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &w[start + 4 * k], 16); }, have);
+                    i += static_cast<size_t>(qwc) * 4;
+                    break;
+                }
+                default: break; // NOP, OFFSET, BASE, ITOP, STMOD, MSKPATH3, MARK, FLUSH*: nothing to do natively
+                }
+            }
+        }
+
+        bool g_open = false;
+        uint64_t g_frames = 0;
+
+        // sceGsSyncV(mode): the frame the game sent is published, then the engine's frame end.
+        void syncV(uint8_t *, R5900Context *ctx, Runtime *rt)
+        {
+            flush();
+            auto &r = bozo::render::Renderer::instance();
+            const bozo::render::Screen s = screen();
+            if (!g_open)
+                r.beginFrame(s);
+            static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            for (PendingDraw &d : g_pending)
+            {
+                r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
+                r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
+            }
+            r.clearClip();
+            r.endFrame();
+            if (trace() && (trace() >= 2 || g_frames % 60 == 0))
+                std::printf("[cod5:gs] frame %llu: %llu sends, %zu draws, %llu triangles, %llu missing textures, %llu uploads, "
+                            "%llu VU1 calls\n",
+                            (unsigned long long)g_frames, (unsigned long long)g_gs.sends, g_pending.size(),
+                            (unsigned long long)g_gs.triangles, (unsigned long long)g_gs.missingTextures,
+                            (unsigned long long)g_gs.uploads, (unsigned long long)g_gs.vu1Calls);
+            g_pending.clear();
+            g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
+            ++g_frames;
+            r.beginFrame(s);
+            g_open = true;
+            bozo::port::callLibrary(rt, ctx, kSceGsSyncV);
+        }
+    } // namespace
+
+    namespace
+    {
+        uint8_t *g_ram = nullptr;
+        Runtime *g_rt = nullptr;
+
+        // A started VIF1 (1) or GIF (2) channel (BozoEngine's Libraries::dmaStarted, before its I/O library completes
+        // the transfer: CHCR's STR cleared, D_STAT set, the DMAC interrupt raised). CHCR's MOD 1 is a source chain from
+        // TADR (VIF1 with TTE: each tag's upper words are VIF codes), MOD 0 QWC qwords from MADR (bit 31: the scratchpad).
+        void dmaStarted(uint32_t channel, const bozo::libs::IoState::Channel &c)
+        {
+            if (!g_ram || !g_rt || (channel != 1u && channel != 2u))
+                return;
+            uint8_t *spr = bozo::port::scratchpad(g_rt);
+            const bool chain = ((c.chcr >> 2) & 3u) == 1u;
+            ++g_gs.sends;
+            if (trace() >= 3)
+                std::printf("[cod5:gs] dma ch%u chcr %08x madr %08x qwc %u tadr %08x\n", channel, c.chcr, c.madr, c.qwc, c.tadr);
+            if (channel == 1u)
+            {
+                if (chain)
+                    vifChain(g_ram, spr, c.tadr);
+                else if (trace())
+                    std::printf("[cod5:gs] VIF1 normal transfer madr %08x qwc %u: not read\n", c.madr, c.qwc);
+                return;
+            }
+            if (chain)
+                gifChain(g_ram, spr, c.tadr);
+            else
+                gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwordAt(g_ram, spr, c.madr + 16 * i), 16); }, c.qwc);
+        }
+    } // namespace
+
+    void install(bozo::port::Registry &registry, bozo::libs::Libraries &libraries, uint8_t *ram, Runtime *rt)
+    {
+        g_ram = ram;
+        g_rt = rt;
+        libraries.dmaStarted = dmaStarted;
+        auto &r = bozo::render::Renderer::instance();
+        r.setEnabled(true);
+        r.setPresentsAlone(true); // the window shows the port's frame
+        r.setClearColour(0);
+        r.beginFrame(screen());
+        g_open = true;
+        registry.registerFunction(kSceGsSyncV, syncV);
+        cod5::tex::install(registry);
+    }
+} // namespace cod5::gs

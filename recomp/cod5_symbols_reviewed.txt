@@ -39,3 +39,29 @@ sprintf 0x42c910 # .sndata export
 memset 0x42bdd0 # .sndata export
 memcpy 0x42bd24 # .sndata export
 index 0x42f708 # .sndata export
+#
+# libpad (padman's RPC servers 0x80000100/0x80000101), read against EyeToy's SCUS_973.19 (SDK 2.5, symbols kept).
+scePadInit 0x425968 # binds 0x80000100 and 0x80000101 (sceSifBindRpc twice), then scePadGetModVersion: EyeToy's scePadInit binds the same two
+scePadRead 0x426058 # (port, slot, data): the port/slot record at 0x575790 + port*0x70 + slot*0x1c, its +0x10 open flag, the DMA'd data through 0x425f00, memcpy of its byte count (+0x60): EyeToy's scePadRead, the same code
+scePadGetState 0x4260d0 # same record check (0x63 when closed), the data through 0x425f00, state 6 with mode byte 2 read as 5: EyeToy's scePadGetState
+scePadInfoMode 0x426330 # 78 words, between scePadGetState's neighbours and scePadSetMainMode as in EyeToy (scePadInfoMode, 78 words)
+#
+# libmc (mcserv's server 0x80000400): the client functions by their RPC function numbers, in EyeToy's order and sizes.
+sceMcInit 0x4290b8 # binds 0x80000400, calls function 0xfe; creates the library's semaphores
+sceMcGetSlotMax 0x429370 # function 0x15
+sceMcOpen 0x429430 # function 0x2, the name strncpy'd
+sceMcMkdir 0x429558 # 14 words: sceMcOpen (0x429430) with the directory flag (EyeToy's sceMcMkdir, 13 words)
+sceMcClose 0x429590 # function 0x3
+sceMcSeek 0x429650 # function 0x4
+sceMcRead 0x4297e0 # function 0x5
+sceMcWrite 0x4298f8 # function 0x6
+sceMcSync 0x429a70 # (mode, cmd, result): PollSema/WaitSema/SignalSema on the library's semaphore, no RPC call: between sceMcWrite and the GetInfo helper as EyeToy's sceMcSync
+sceMcGetInfo 0x429b90 # function 0x1
+sceMcGetDir 0x429d10 # function 0xd
+sceMcChdir 0x429ef0 # function 0xc
+sceMcFormat 0x42a030 # function 0x10
+sceMcDelete 0x42a100 # function 0xf
+sceMcFlush 0x42a220 # function 0xa
+sceMcRename 0x42a2e8 # function 0xe with two names strncpy'd (old and new), 86 words: EyeToy's sceMcRename (86 words; its sceMcSetFileInfo, also 0xe, copies one name)
+sceMcUnformat 0x42a440 # function 0x11
+sceMcGetEntSpace 0x42a510 # function 0x12
