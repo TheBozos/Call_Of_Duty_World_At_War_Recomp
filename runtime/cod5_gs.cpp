@@ -258,7 +258,18 @@ namespace cod5::gs
                 auto &e = g_bigBySource[g_fromVu1 ? cod5::vu1::source() : 0xffffffffu];
                 ++e.second;
                 if (w > 512.0f || h > 448.0f)
+                {
                     ++e.first;
+                    static int shown = 0;
+                    if (shown < 24 && static_cast<long long>(g_frames) >= (std::getenv("COD5_DRAW_AT") ? std::atoll(std::getenv("COD5_DRAW_AT")) : 0))
+                    {
+                        ++shown;
+                        std::printf("[cod5:big] prim %03llx:", (unsigned long long)g_gs.prim);
+                        for (const GsVertex *g : {&a, &b, &c})
+                            std::printf(" (%.1f %.1f z %.0f q %.4f s %.3f t %.3f rgba %08x)", g->x, g->y, g->z, g->q, g->s, g->t, g->rgba);
+                        std::printf("\n");
+                    }
+                }
             }
             openBatch();
             for (const GsVertex *g : {&a, &b, &c})
