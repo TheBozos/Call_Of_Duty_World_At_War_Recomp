@@ -1,4 +1,4 @@
-# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 337 functions.
+# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 340 functions.
 mcHearAlarm 0x244608
 Ascii2Sjis__FUc 0x24e180
 decode_uleb128 0x422fe8
@@ -37,7 +37,10 @@ _sceCd_scmd_prechk 0x427488
 sceCdInit 0x4275e0
 sceCdDiskReady 0x4278c8
 sceCdRead 0x427d00
+sceCdGetDiskType 0x427ee0
+sceCdGetError 0x427fa0
 sceCdMmode 0x428038
+sceCdReadClock 0x428110
 sceCdStInit 0x4281d0
 sceCdStStart 0x428200
 sceCdStStop 0x428248
