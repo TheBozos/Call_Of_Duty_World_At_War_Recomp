@@ -68,6 +68,7 @@ namespace cod5
         r.registerFunction(0x427ae0, cdDiskReadyNew); // libcdvd 3.1's new sceCdDiskReady
         r.registerFunction(0x4258f8, vifReset);       // VIF0 reset
         r.registerFunction(0x425930, vifReset);       // VIF1 reset
+        r.registerFunction(0x4256e8, vifReset);       // VU0 reset (FBRST |= 2), called after VIF0's by 0x244830
         // Native graphics: every GIF/VIF/GS/graphics DMA register access then stops the run unless it is a native site
         // here. Opt-in (COD5_NATIVE_GRAPHICS=1) until Asura's register sites are all replaced (as JC2_Recomp does);
         // meanwhile BozoEngine's I/O library completes them (STR cleared, D_STAT, the DMAC interrupt) and
