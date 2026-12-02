@@ -132,6 +132,11 @@ namespace cod5::gs
             uint16_t width = 0, height = 0;
         };
         std::map<uint32_t, Target> g_targets; // by FBP
+        // The glow chain at the end of a level's frame: the frame copied into FBP 0x150, brightened and downsampled there
+        // in tiles drawn with other buffer widths (FBW 8, 4, 2) and FBPs stepped a page at a time (0x151..0x159), FBP
+        // 0x188, then blended over the frame. Its pixels only line up with the GS's memory layout, which separate images
+        // per FBP do not model: left out for now (the frame without the glow).
+        bool glowChain(uint32_t fbp) { return (fbp >= 0x150u && fbp < 0x160u) || fbp == 0x188u; }
         Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
         {
             auto found = g_targets.find(fbp);
@@ -194,6 +199,8 @@ namespace cod5::gs
                     gs.uvScale[1] = th / sc.height;
                     sampled = true;
                 }
+                else if (tbp >= 0x150u * 32u && tbp < 0x189u * 32u && (glowChain(tbp / 32u) || tbp < 0x160u * 32u + 0x400u))
+                    gs.skip = true; // (the glow chain's buffers, and reads at offsets inside them)
                 else if ((tbp & 31u) == 0)
                     if (const auto found = g_targets.find(tbp / 32u); found != g_targets.end())
                     {
@@ -282,7 +289,9 @@ namespace cod5::gs
             gs.toTarget = false;
             if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); fbp != 0)
             {
-                if (Target *t = targetFor(fbp, gs.frame[c], gs.scissor[c]))
+                if (glowChain(fbp))
+                    gs.skip = true;
+                else if (Target *t = targetFor(fbp, gs.frame[c], gs.scissor[c]))
                 {
                     gs.toTarget = true;
                     gs.targetW = t->width;
