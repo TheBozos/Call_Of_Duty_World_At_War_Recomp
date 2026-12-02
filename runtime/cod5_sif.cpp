@@ -27,6 +27,7 @@ namespace cod5
     namespace
     {
         constexpr uint32_t kSifRegisterRpc = 0x43a418u;
+        constexpr uint32_t kStreamService = 0x12344321u; // STREAM.IRX's calls to the game (handler 0x277c58)
 
         bool trace()
         {
@@ -110,8 +111,17 @@ namespace cod5
         }
     } // namespace
 
-    void installSif(bozo::port::Registry &r)
+    void installSif(bozo::port::Registry &r, bozo::libs::Libraries &libraries)
     {
         r.registerFunction(kSifRegisterRpc, sifRegisterRpc); // sceSifRegisterRpc
+        // STREAM.IRX's start-up thread binds 0x12344321 in a loop that never blocks (IOP 0x62640..), as soon as the module
+        // starts, long before the game's thread registers the server: on the console the EE runs meanwhile, here a
+        // native task that never blocks stops the run. So the service is bindable from the start; a call before the
+        // game registered its handler (none seen) fails explicitly.
+        libraries.sif.eeServers[kStreamService] = [](uint32_t command, std::span<const uint8_t>, std::span<uint8_t>)
+        {
+            throw std::runtime_error("STREAM.IRX called EE service 0x12344321 (command " + std::to_string(command) +
+                                     ") before the game registered its handler");
+        };
     }
 } // namespace cod5
