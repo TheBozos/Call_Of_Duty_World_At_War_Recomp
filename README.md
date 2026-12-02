@@ -1,10 +1,10 @@
-<img src="docs/branding/cod5_banner.png" alt="Call of Duty World at War, native PC port by The Bozos" width="100%">
+<img src="docs/branding/cod5_banner.png" alt="Call of Duty: World at War, native PC port by The Bozos" width="100%">
 
 <div align="center">
 
 # Call_Of_Duty_World_At_War_Recomp
 
-**A native PC port of *Call of Duty World at War* (NTSC-U, `SLUS-21746`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
+**A native PC port of the PlayStation 2 *Call of Duty: World at War* (Rebellion, 2008; NTSC-U, `SLUS-21746`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
@@ -27,13 +27,17 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 
 | Milestone | |
 |---|:---:|
-| Disc layout, executable sections and IOP modules mapped | ⏳ |
-| Whole program recompiled by bozo-recomp | ⏳ |
-| Library symbol map for the executable | ⏳ |
-| Port build (`cod5-headless`, `codwaw`) linked against BozoEngine | ⏳ |
+| Disc layout, executable sections and IOP modules mapped | ✅ |
+| Code images found: the main executable and one SN Systems DLL (the movie player, `MISC/MPEG_DLL.ASR`) | ✅ |
+| Library symbol map for the stripped executable (matcher + the game's own DLL export table + reading) | 🟡 first pass |
+| IOP sound/stream modules (LIBSD, SDRDRV, Rebellion's STREAM) translated to C++ | ✅ |
+| Port build (`cod5-headless`, `codwaw`) linked against BozoEngine 0.7.5 | ⏳ |
 | Boot, memory-card check, logos | ⏳ |
 | Title screen and menus | ⏳ |
+| Movies (the DLL's player replaced natively) | ⏳ |
+| 3D (VU1 microprograms) | ⏳ |
 | Gameplay | ⏳ |
+| Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | ⏳ |
 | Save states, memory-card saves | ⏳ |
 | Linux build | ⏳ |
 
@@ -42,10 +46,10 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 You need your own disc image. On Windows, from an MSYS2 UCRT64 shell with GCC, CMake and Ninja:
 
 ```bash
-git clone --recurse-submodules https://github.com/TheBozos/Call_Of_Duty_World_At_War_Recomp.git
+git clone https://github.com/TheBozos/Call_Of_Duty_World_At_War_Recomp.git
 cd Call_Of_Duty_World_At_War_Recomp
 scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ (checks the executable's SHA-1)
-scripts/build_runtime.sh                           # builds cod5-headless and codwaw
+scripts/build_runtime.sh                           # fetches the pinned BozoEngine release, builds cod5-headless and codwaw
 scripts/run.sh --frames 600                        # the headless runner
 ```
 
@@ -53,7 +57,7 @@ See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and wh
 
 ## Credits
 
-Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine). *Call of Duty World at War* belongs to its
+Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine). *Call of Duty: World at War* belongs to its
 publisher and developer; this project contains none of their files.
 
 ## License
