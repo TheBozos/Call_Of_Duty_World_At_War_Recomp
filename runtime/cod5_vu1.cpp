@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -38,8 +39,6 @@ namespace cod5::vu1
         R5900Context g_ctx; // VU1's registers (BozoEngine's VU operations take a context)
 
         // The program in micro memory, recognised by hash (cached until the next MPG).
-        const Program *g_program = nullptr;
-        uint64_t g_programGeneration = 0;
         std::set<uint64_t> g_reported;
 
         GifSink g_sink = nullptr;
@@ -54,25 +53,41 @@ namespace cod5::vu1
             return h;
         }
 
-        const Program *program()
+        // The program a call at `from` (a byte address) runs: Asura uploads its images over one another (a 17-pair one over
+        // the start of a 2043-pair one), so micro memory as a whole is rarely one image. The program is the image whose
+        // words match micro memory from the called pair to the image's end; cached per micro memory version and entry.
+        std::map<uint64_t, const Program *> g_byEntry;
+        uint64_t g_byEntryGeneration = 0;
+
+        const Program *program(uint32_t from)
         {
-            if (g_programGeneration == g_vu.microGeneration)
-                return g_program;
-            g_programGeneration = g_vu.microGeneration;
-            g_program = nullptr;
-            for (size_t i = 0; i < kProgramCount && !g_program; ++i)
-                if (kPrograms[i].pairs <= g_vu.microPairs && hashPairs(kPrograms[i].pairs) == kPrograms[i].hash)
-                    g_program = &kPrograms[i];
-            if (!g_program)
+            if (g_byEntryGeneration != g_vu.microGeneration)
             {
-                const uint64_t h = hashPairs(g_vu.microPairs);
+                g_byEntry.clear();
+                g_byEntryGeneration = g_vu.microGeneration;
+            }
+            const uint32_t pair = (from / 8u) & 0x7ffu;
+            if (const auto found = g_byEntry.find(pair); found != g_byEntry.end())
+                return found->second;
+            const Program *match = nullptr;
+            for (size_t i = 0; i < kProgramCount && !match; ++i)
+            {
+                const Program &p = kPrograms[i];
+                if (p.pairs > pair && p.pairs <= g_vu.microPairs &&
+                    std::memcmp(&g_vu.micro[2u * pair], &p.words[2u * pair], 8u * (p.pairs - pair)) == 0)
+                    match = &p;
+            }
+            if (!match)
+            {
+                const uint64_t h = hashPairs(g_vu.microPairs) ^ pair;
                 if (g_reported.insert(h).second)
-                    std::fprintf(stderr, "[cod5:vu1] micro memory not a translated program (%u pairs, hash %016llx)\n",
-                                 g_vu.microPairs, (unsigned long long)h);
+                    std::fprintf(stderr, "[cod5:vu1] no translated program matches micro memory from 0x%x (%u pairs)\n", from,
+                                 g_vu.microPairs);
             }
             else if (trace())
-                std::printf("[cod5:vu1] program %s\n", g_program->name);
-            return g_program;
+                std::printf("[cod5:vu1] program %s from 0x%x\n", match->name, from);
+            g_byEntry[pair] = match;
+            return match;
         }
 
         // XGKICK: the GIF packets from the qword up to the one with EOP, through the GS reader as PATH1.
@@ -112,7 +127,8 @@ namespace cod5::vu1
             g_vu.itop = g_vu.itops;
             g_vu.dbf ^= 1u;
             g_vu.tops = g_vu.base + (g_vu.dbf ? g_vu.offset : 0u);
-            const Program *p = program();
+            const uint32_t entry = call ? (imm * 8u) & 0x3fffu : g_vu.pc;
+            const Program *p = program(entry);
             if (!p)
             {
                 ++g_unknown;
@@ -318,6 +334,6 @@ namespace cod5::vu1
         bozo::state::pod(a, g_vu);
         bozo::state::pod(a, g_ctx);
         if (a.loading())
-            g_programGeneration = 0;
+            g_byEntryGeneration = 0;
     }
 } // namespace cod5::vu1

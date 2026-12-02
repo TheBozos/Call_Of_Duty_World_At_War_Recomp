@@ -1,2 +1,3 @@
 # MSCAL targets inside the VU1 images beyond micro address 0 and the pairs after an E bit, for tools/cod5_vu1_gen.py:
 # "<image> 0x<micro byte address>" per line (the runner reports "no translation at" for a missing one).
+vu1_473f3c 0x38a0 # MSCAL seen in level 1

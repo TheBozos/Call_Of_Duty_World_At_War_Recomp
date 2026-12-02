@@ -151,6 +151,7 @@ namespace cod5::vu1
         uint64_t hash;
         const char *name;
         uint32_t (*run)(R5900Context *, Vu1Io &, uint32_t pc);
+        const uint32_t *words; // its micro memory image (lower, upper per pair), from micro address 0
     };
     extern const Program kPrograms[];
     extern const size_t kProgramCount;

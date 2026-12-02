@@ -439,7 +439,14 @@ def main():
             refused.append(f"{name}: {e}")
             continue
         lines += body
-        table.append(f"        {{{max(mem) + 1}u, 0x{program_hash(mem):016x}ull, \"{name}\", cod5_vu1_{name}}},")
+        words = []
+        for k in range(max(mem) + 1):
+            words += list(mem.get(k, (0, 0)))
+        lines.append(f"    static const uint32_t words_{name}[] = {{")
+        for k in range(0, len(words), 8):
+            lines.append("        " + " ".join(f"0x{w:08x}u," for w in words[k:k + 8]))
+        lines += ["    };", ""]
+        table.append(f"        {{{max(mem) + 1}u, 0x{program_hash(mem):016x}ull, \"{name}\", cod5_vu1_{name}, words_{name}}},")
     for r in refused:
         print(f"cod5_vu1_gen: not translated: {r}", file=sys.stderr)
     lines += ["    const Program kPrograms[] = {"] + table + ["    };",
