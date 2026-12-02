@@ -87,12 +87,14 @@ namespace cod5::gs
 
         bozo::render::Screen screen()
         {
-            // The frame is 640 x 448 (sceGsResetGraph: interlaced, frame mode), drawn around XYOFFSET_1.
+            // Asura's frame is 512 x 448 (SCISSOR_1 0..511, 0..447), drawn around XYOFFSET_1 (0x700, 0x720 in 1/16).
             bozo::render::Screen s;
             s.originX = static_cast<float>(g_gs.xyoffset[0] & 0xffff) / 16.0f;
             s.originY = static_cast<float>((g_gs.xyoffset[0] >> 32) & 0xffff) / 16.0f;
-            s.width = 640.0f;
-            s.height = 448.0f;
+            const uint64_t sc = g_gs.scissor[0];
+            const float w = static_cast<float>(((sc >> 16) & 0x7ff) + 1), h = static_cast<float>(((sc >> 48) & 0x7ff) + 1);
+            s.width = w >= 256.0f ? w : 512.0f;
+            s.height = h >= 224.0f ? h : 448.0f;
             return s;
         }
 
