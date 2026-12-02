@@ -68,3 +68,4 @@ sceMcGetEntSpace 0x42a510 # function 0x12
 #
 # The SDK's start-up.
 InitSys 0x43cae0 # crt0 calls it (0x1001e8); it calls 0x43c8d8 (supplement_crt0's place), InitSystemCallTableAddress, InitAlarm, 0x43cf00(2), 0x43d060, 0x437420, InitExecPS2, InitTLBFunctions, then tail-jumps 0x43dd38: libkernel's InitSys (its SetSyscall 0x74 patches are what faulted when run as game code)
+sceSifSyncIop 0x43c710 # sceSifGetReg(4) & 0x40000 (SIF_REG_SMFLAG's reset-done bit), then the SDK 3.1 resets (0x436be0, 0x43dd70(1,1), (0,1)): libsif's sceSifSyncIop, as Amplitude's reviewed one; next to sceSifRebootIop (0x43c760)
