@@ -180,6 +180,9 @@ namespace cod5::vu1
     // XGKICK: one GIF packet chain (tags and data, qwords in order) to the GS reader as PATH1.
     using GifSink = void (*)(const uint8_t *qwords, uint32_t count);
     void setGifSink(GifSink sink);
+    // The program whose packets are being read (its index << 16 | its entry), and a program's name by that value.
+    uint32_t source();
+    const char *programName(uint32_t source);
 
     // VIF1's command at w[i] (a code, then its data): run, the index past it returned. DIRECT / DIRECTHL are not
     // handled here (the caller's).

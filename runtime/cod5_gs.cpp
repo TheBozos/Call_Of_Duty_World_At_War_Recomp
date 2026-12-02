@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <vector>
 
 namespace cod5::gs
@@ -243,8 +244,22 @@ namespace cod5::gs
             return v;
         }
 
+        // COD5_BIG_TRIANGLES=1: per frame, the triangles wider or taller than the screen by the source that made them
+        // (a VU1 program and entry, or 0xffffffff for the DMA chains), printed at COD5_DRAW_AT.
+        bool g_fromVu1 = false;
+        std::map<uint32_t, std::pair<uint64_t, uint64_t>> g_bigBySource; // source -> (big, all)
         void triangle(const GsVertex &a, const GsVertex &b, const GsVertex &c)
         {
+            static const bool big = std::getenv("COD5_BIG_TRIANGLES") != nullptr;
+            if (big)
+            {
+                const float w = std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x});
+                const float h = std::max({a.y, b.y, c.y}) - std::min({a.y, b.y, c.y});
+                auto &e = g_bigBySource[g_fromVu1 ? cod5::vu1::source() : 0xffffffffu];
+                ++e.second;
+                if (w > 512.0f || h > 448.0f)
+                    ++e.first;
+            }
             openBatch();
             for (const GsVertex *g : {&a, &b, &c})
                 g_gs.batch.push_back(toVertex(*g));
@@ -621,6 +636,10 @@ namespace cod5::gs
             static const long long drawAt = std::getenv("COD5_DRAW_AT") ? std::atoll(std::getenv("COD5_DRAW_AT")) : -1;
             if (static_cast<long long>(g_frames) == drawAt)
             {
+                for (const auto &[src, counts] : g_bigBySource)
+                    std::printf("[cod5:big] source %s/0x%x: %llu of %llu triangles bigger than the screen\n",
+                                src == 0xffffffffu ? "dma" : cod5::vu1::programName(src), src & 0xffffu,
+                                (unsigned long long)counts.first, (unsigned long long)counts.second);
                 std::printf("[cod5:draw] frame %llu: screen origin %.1f,%.1f size %.0fx%.0f, %zu draws, xyoffset %016llx "
                             "frame %016llx scissor %016llx\n",
                             (unsigned long long)g_frames, s.originX, s.originY, s.width, s.height, g_pending.size(),
@@ -710,6 +729,7 @@ namespace cod5::gs
                             (unsigned long long)(g_tagKinds[2] + g_tagKinds[3]));
             g_tagKinds[0] = g_tagKinds[1] = g_tagKinds[2] = g_tagKinds[3] = 0;
             g_pending.clear();
+            g_bigBySource.clear();
             g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
             ++g_frames;
             r.beginFrame(s);
@@ -765,7 +785,9 @@ namespace cod5::gs
         // A GIF packet chain a VU1 program kicked (PATH1).
         void vu1Packet(const uint8_t *qwords, uint32_t count)
         {
+            g_fromVu1 = true;
             gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, qwords + 16u * k, 16); }, count);
+            g_fromVu1 = false;
         }
     } // namespace
 

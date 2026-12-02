@@ -42,6 +42,7 @@ namespace cod5::vu1
         std::set<uint64_t> g_reported;
 
         GifSink g_sink = nullptr;
+        uint32_t g_source = 0xffffffffu; // the running program (index << 16 | entry), for the GS reader's trace
         uint64_t g_calls = 0, g_kicks = 0, g_unknown = 0;
 
         uint64_t hashPairs(uint32_t pairs)
@@ -155,6 +156,7 @@ namespace cod5::vu1
             g_vu.tops = g_vu.base + (g_vu.dbf ? g_vu.offset : 0u);
             const uint32_t entry = call ? (imm * 8u) & 0x3fffu : g_vu.pc;
             const Program *p = program(entry);
+            g_source = p ? (static_cast<uint32_t>(p - kPrograms) << 16) | (entry & 0xffffu) : 0xffffffffu;
             if (!p)
             {
                 ++g_unknown;
@@ -307,6 +309,12 @@ namespace cod5::vu1
     } // namespace
 
     void setGifSink(GifSink sink) { g_sink = sink; }
+    uint32_t source() { return g_source; }
+    const char *programName(uint32_t source)
+    {
+        const uint32_t index = source >> 16;
+        return index < kProgramCount ? kPrograms[index].name : "?";
+    }
 
     size_t command(const uint32_t *w, size_t i, size_t size)
     {
