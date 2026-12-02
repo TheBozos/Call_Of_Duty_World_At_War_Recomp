@@ -644,6 +644,14 @@ namespace cod5::gs
                                 d.material.blendC, d.material.blendD, d.material.colourMask, d.material.depthTest,
                                 d.material.depthWrite, d.clip[0], d.clip[1], d.clip[2], d.clip[3], d.texture ? "" : " (no texture)");
                     std::printf("[cod5:draw]       frame %016llx\n", (unsigned long long)d.frame);
+                    // COD5_DRAW_VERTS=<n>: the first n vertices of each draw (x, y, z, q, u, v, rgba).
+                    static const int verts = std::getenv("COD5_DRAW_VERTS") ? std::atoi(std::getenv("COD5_DRAW_VERTS")) : 0;
+                    for (int k = 0; k < verts && k < static_cast<int>(d.vertices.size()); ++k)
+                    {
+                        const auto &x = d.vertices[k];
+                        std::printf("[cod5:draw]         v%d %.1f %.1f %.0f q %.4f uv %.4f %.4f rgba %08x\n", k, x.x, x.y, x.z, x.q,
+                                    x.u, x.v, x.rgba);
+                    }
                 }
             }
             for (PendingDraw &d : g_pending)
