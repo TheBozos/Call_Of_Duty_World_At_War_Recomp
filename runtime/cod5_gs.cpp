@@ -654,9 +654,27 @@ namespace cod5::gs
                     }
                 }
             }
+            // COD5_FLAT=1 (bring-up): every draw untextured, opaque, in a colour of its own, depth as the game set it: the
+            // geometry's shape alone.
+            static const bool flat = std::getenv("COD5_FLAT") != nullptr;
+            uint32_t index = 0;
             for (PendingDraw &d : g_pending)
             {
                 r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
+                if (flat)
+                {
+                    Material m = d.material;
+                    m.textured = false;
+                    m.directColour = true;
+                    m.gsBlend = false;
+                    m.blend = Material::Blend::Opaque;
+                    m.alphaTest = false;
+                    const uint32_t h = (++index * 2654435761u) | 0x80404040u;
+                    for (Vertex &v : d.vertices)
+                        v.rgba = h;
+                    r.draw(m, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), nullptr);
+                    continue;
+                }
                 r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
             }
             r.clearClip();
