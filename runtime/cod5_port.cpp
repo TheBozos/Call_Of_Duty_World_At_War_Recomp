@@ -37,6 +37,12 @@ namespace cod5
             returnValue(ctx, 1);
         }
 
+        // SDK 3.1's libcdvd has two disc-ready calls: the "OLD DiskReady" (0x4278c8, server 0x8000059a: the map's
+        // sceCdDiskReady, answered by BozoEngine) and the "NEW DiskReady" (0x427ae0, server 0x8000059c, falling back to
+        // the old one), which the game calls (the boot 0x2426b8, Asura's TOC read 0x2453f8). Answered as BozoEngine answers
+        // sceCdDiskReady: the disc image is always ready (2, SCECdComplete).
+        void cdDiskReadyNew(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 2); }
+
         bool nativeInstruction(uint8_t *, R5900Context *, Runtime *, uint32_t pc)
         {
             switch (pc)
@@ -53,6 +59,7 @@ namespace cod5
         cod5::installModuleLoads(r);
         r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
         r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play
+        r.registerFunction(0x427ae0, cdDiskReadyNew); // libcdvd 3.1's new sceCdDiskReady
         r.nativeGraphics(&nativeInstruction);
     }
 } // namespace cod5
