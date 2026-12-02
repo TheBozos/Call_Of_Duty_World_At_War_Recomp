@@ -7,7 +7,8 @@ found. Written as the work goes, so a session can pick up cold. Addresses are EE
 
 - `SYSTEM.CNF`: `BOOT2 = cdrom0:\SLUS_217.46;1`, `VER = 1.00`, `VMODE = NTSC`. Executable 4,121,756 bytes, SHA-1
   `37548378dbbbee40d0f2d38b592450de38f63bb9` (checked by `scripts/extract_iso.sh` and `tools/cod5_prepare.py`).
-- The title on the disc (`MISC/MENU/MENU_AM.ASR`): "Call of Duty: World at War", developed by Rebellion Liverpool
+- The title: the title screen's logo reads "Call of Duty: World at War – Final Fronts" (the menu text,
+  `MISC/MENU/MENU_AM.ASR`, says "Call of Duty: World at War"), developed by Rebellion Liverpool
   (thanks to Treyarch and Activision in the credits); the save data calls itself "Call Of Duty 5". The engine is
   Rebellion's **Asura** (C++ classes `Asura_PS2_*`, files starting with the `Asura   ` magic).
 - 252 entries. `ENVS/SP/`: 14 single-player levels, each `Ln_NAME.PS2` (~20 MB, Asura chunks `RSFL`, `RSCF`, ...) and
@@ -137,8 +138,11 @@ Each line: what stopped the run, and what answers it now.
 - Traces: `COD5_GS_TRACE=1..3` (draws per frame, DMA starts, IMAGE packets), `COD5_DRAW_AT=<publish>` (one frame's
   draws), `COD5_DEBUG_QUAD=1`, `COD5_TEX_TRACE=1`, `COD5_TEX_DUMP=<dir>`, `COD5_TRACE_SIF=1` (the EE service the
   stream driver calls), `COD5_TRACE_RPC=1` (the game's calls to the IOP modules), `COD5_THREADS_AT=<frame>`.
-- Front end so far (pad script `1300:CROSS/6,2800:CROSS/6,3300:CROSS/6`): memory card check, the autosave notice
-  (Continue), the logos (ACTIVISI.pss, Rebel.pss: not played yet), "No save data" (Continue), Select Profile.
+- Front end to the main menu: `tests/route_main_menu.pad` (`--pad-script`; frames of the unmuted run): memory card
+  check, the autosave notice (Continue), the logos (ACTIVISI.pss, Rebel.pss: not played yet), the title screen
+  ("Press START button", ~frame 3700), START, "No save data" (Continue), Select Profile, Profile A, "No save data"
+  again (Continue), the **main menu** (CAMPAIGN / OPTIONS, ~frame 6300), Campaign → New Game (~7600).
+  The attract movie (Attract.pss) is asked for on the title screen after a while.
 
 ## Stages
 

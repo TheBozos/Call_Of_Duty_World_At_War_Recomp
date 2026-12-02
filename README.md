@@ -1,16 +1,16 @@
-<img src="docs/branding/cod5_banner.png" alt="Call of Duty: World at War, native PC port by The Bozos" width="100%">
+<img src="docs/branding/cod5_banner.png" alt="Call of Duty: World at War - Final Fronts, native PC port by The Bozos" width="100%">
 
 <div align="center">
 
 # Call_Of_Duty_World_At_War_Recomp
 
-**A native PC port of the PlayStation 2 *Call of Duty: World at War* (Rebellion, 2008; NTSC-U, `SLUS-21746`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
+**A native PC port of the PlayStation 2 *Call of Duty: World at War – Final Fronts* (Rebellion, 2008; NTSC-U, `SLUS-21746`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-starting-e0a100)
+![Status](https://img.shields.io/badge/status-main%20menu-e0a100)
 
 </div>
 
@@ -29,17 +29,30 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 |---|:---:|
 | Disc layout, executable sections and IOP modules mapped | ✅ |
 | Code images found: the main executable and one SN Systems DLL (the movie player, `MISC/MPEG_DLL.ASR`) | ✅ |
-| Library symbol map for the stripped executable (matcher + the game's own DLL export table + reading) | 🟡 first pass |
+| Library symbol map for the stripped executable (matcher + the game's own DLL export table + reading) | ✅ for what the boot and the front end reach |
 | IOP sound/stream modules (LIBSD, SDRDRV, Rebellion's STREAM) translated to C++ | ✅ |
-| Port build (`cod5-headless`, `codwaw`) linked against BozoEngine 0.7.5 | ⏳ |
-| Boot, memory-card check, logos | ⏳ |
-| Title screen and menus | ⏳ |
-| Movies (the DLL's player replaced natively) | ⏳ |
-| 3D (VU1 microprograms) | ⏳ |
-| Gameplay | ⏳ |
+| VU1 (11 images) and VU0 (1 image) microprograms translated to C++ | ✅ translated; the front end does not run VU1 yet |
+| Boot, memory card check, notices, title screen | ✅ (offscreen captures) |
+| Title screen and main menu (CAMPAIGN / OPTIONS, Campaign → New Game) | ✅ |
+| Movies (logos, attract, level intros) | ❌ skipped: the DLL's player is not replaced yet |
+| Sound and music | ⏳ untested (the modules run; nothing listened to yet) |
+| Memory card saves | ⏳ untested (the game reads an empty card and says so) |
+| 3D, gameplay | ⏳ |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | ⏳ |
-| Save states, memory-card saves | ⏳ |
+| Save states | ⏳ untested |
 | Linux build | ⏳ |
+
+## Screenshots
+
+Native frames captured offscreen from the running port (512 x 448 game frame, scaled):
+
+| Memory card check | Title screen |
+|---|---|
+| <img src="docs/screenshots/memory_card_check.png" width="420"> | <img src="docs/screenshots/title.png" width="420"> |
+
+| Main menu | Campaign |
+|---|---|
+| <img src="docs/screenshots/main_menu.png" width="420"> | <img src="docs/screenshots/campaign.png" width="420"> |
 
 ## Building
 
@@ -50,15 +63,15 @@ git clone https://github.com/TheBozos/Call_Of_Duty_World_At_War_Recomp.git
 cd Call_Of_Duty_World_At_War_Recomp
 scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ (checks the executable's SHA-1)
 scripts/build_runtime.sh                           # fetches the pinned BozoEngine release, builds cod5-headless and codwaw
-scripts/run.sh --frames 600                        # the headless runner
+scripts/run.sh --frames 600                        # the headless runner (no window, no audio device)
 ```
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.
 
 ## Credits
 
-Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine). *Call of Duty: World at War* belongs to its
-publisher and developer; this project contains none of their files.
+Made by The Bozos (boubou666, Arzaroth) on [BozoEngine](https://github.com/TheBozos/BozoEngine). *Call of Duty: World at War – Final Fronts* belongs to its
+publisher (Activision) and developer (Rebellion); this project contains none of their files.
 
 ## License
 
