@@ -47,9 +47,11 @@ module named `ps2_mpeg` (0x244338) is already there; 0x2455c8 unloads it (0x2445
 (prints `###DLL:Loaded %08x %08x %08x %08x %s`), 0x4243a0 unloads (`###DLL:Unloaded`). The DLL is relocated wherever
 the heap put the file: its load address is not fixed.
 
-Plan: the movies natively (BozoEngine's FFmpeg path) at the boundary the main program calls (`PlayInternal`), so the
-DLL's code is never needed; if the game needs more of the DLL than that, recompile it as an image of its own at a
-pinned base (BozoEngine docs/explicit-entries.md: one map per image).
+The main program reaches the DLL through `Asura_PS2_FMV::Play` (0x245450): its `jal 0` at 0x245540 is the import the
+SN linker patches to `PlayInternal`. The movie wrapper (0x41fd40..) loads the DLL (0x245590), plays, unloads.
+Now: the DLL is never loaded (0x245590 answers 0) and `Play` answers 1, as its own path without the DLL does; each
+movie asked for is logged (`[cod5:movie]`). Next: the movies natively (FFmpeg) at that boundary, so the DLL's code is
+never needed; if more of the DLL were needed, it could be recompiled as an image of its own at a pinned base.
 
 ## USB: LGKBM.IRX is not used
 
@@ -89,6 +91,41 @@ No `sceDmaSend`: `Asura_PS2_DeferredRendering` (0x257ca8 `GetVifBuffer`, 0x257ef
 
 Natively: those stores are native sites; the chains are walked in EE memory and drawn (runtime/cod5_gs.cpp, from
 BoFDQ's), the VIF1 completion raised as the DMAC interrupt (`kernel().irq(true, 1)`).
+
+## Boot, stop by stop (headless, muted)
+
+Each line: what stopped the run, and what answers it now.
+
+1. `syscall 116` (SetSyscall) in the SDK's kernel patches: `InitSys` is 0x43cae0 (crt0 calls it at 0x1001e8), named in
+   `recomp/cod5_symbols_reviewed.txt` so BozoEngine answers it.
+2. `syscall 122` (sceSifGetReg) in `sceSifSyncIop` (0x43c710): named.
+3. libcdvd's S-command bind loop: `sceCdGetDiskType` 0x427ee0 (S-command 3), `sceCdGetError` 0x427fa0 (4),
+   `sceCdReadClock` 0x428110 (1), `sceCdSync` 0x427378 and `sceCdSyncS` 0x427418 (EyeToy's code) named.
+4. SDK 3.1's libcdvd has an "OLD DiskReady" (0x4278c8, server 0x8000059a, the matcher's `sceCdDiskReady`) and a "NEW
+   DiskReady" (0x427ae0, server 0x8000059c) that the game calls: answered by the port (2, ready).
+5. The IRX: the game loads them by path (`sceSifLoadStartModule`, `cdrom0:\IRX\*.IRX;1`) after IOPRP310; LIBSD,
+   SDRDRV and STREAM start as translated images, the rest are answered at the EE. (`sceSifLoadModuleBuffer` is also
+   overridden to name a module from the bytes sent to IOP memory, should a buffer load come.)
+6. STREAM.IRX reads the disc through cdvdman: `CompiledLibraries::useNativeDiscFiles()`.
+7. STREAM.IRX binds the **EE** RPC service 0x12344321 in a loop that never blocks, and calls command 0 at once. The game
+   registers it from thread 0x277b20 (handler 0x277c58, buffer 0x4ed500) and waits in `sceSifRpcLoop`.
+   `runtime/cod5_sif.cpp` (from JC2's): the service is bindable from the start; each call runs the game's recompiled
+   handler at once on a context of its own (the registering thread's gp and the bottom of its stack; before the
+   registration, the main thread's).
+8. `sceGsResetPath` (0x4244d8, EyeToy's code) named.
+9. Native-graphics mode refuses every graphics register access that is not a native site: opt-in
+   (`COD5_NATIVE_GRAPHICS=1`), as JC2. By default BozoEngine's I/O library completes the DMA registers and
+   `Libraries::dmaStarted` gives `runtime/cod5_gs.cpp` each started chain.
+10. libdev's VIF/VU helpers (`FBRST`, `VPU-STAT` through `cfc2`/`ctc2 $28/$29`): VIF0 reset 0x4258f8, VIF1 reset
+    0x425930, VU0 reset 0x4256e8, VU1 reset 0x4257f8, FBRST bit setters 0x425760 / 0x425870, status reads 0x425790 /
+    0x4258a0 (idle), breaks 0x425700 / 0x425810: answered by the port.
+11. VU0 microprogram 0x210: Asura's VU0 image (VIF MPG at 0x46d3cc, 92 pairs, sent by the VU0 init 0x244820 through the
+    pointer at 0x481530) translated by `tools/cod5_vu0_gen.py`; entries 0x0, 0xe0, 0x1c0, 0x210 (set in CMSAR0 by
+    `ctc2 $27` before each `vcallmsr`). The VU1 init (0x264f20) uses the table at 0x4819d0 of the other 10 images.
+12. "No game frame ended": the game ran 123 frames, but paces itself on COP0 Count (0x14b330: busy loop with
+    `RotateThreadReadyQueue`, clock rate 294.912 MHz, 60 Hz target) and calls `sceGsSyncV` only when a vsync flag
+    (gp - 0x77b8) is set. Asura's end of frame (0x259618: WaitForDeferredRendering, Flip 0x258ec8, the next block sent)
+    is now the port's frame boundary: the draws are published and the engine frame ends there.
 
 ## Stages
 
