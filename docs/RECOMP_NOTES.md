@@ -127,6 +127,19 @@ Each line: what stopped the run, and what answers it now.
     (gp - 0x77b8) is set. Asura's end of frame (0x259618: WaitForDeferredRendering, Flip 0x258ec8, the next block sent)
     is now the port's frame boundary: the draws are published and the engine frame ends there.
 
+## Running it (bring-up)
+
+- `--mute` must not be used: BozoEngine then never calls `Libraries::audioProvider`, which is also what advances the
+  IOP modules, so STREAM.IRX never reads and Asura's streamer waits for ever (0x26a1f0, after the profile is chosen).
+  The headless runner opens no audio device and `codwaw --hidden` (offscreen captures) opens none either: both stay
+  silent without `--mute`.
+- Pictures: `build/bozo/codwaw.exe --hidden --frames N --capture-dir DIR --capture-frame F ...` (offscreen).
+- Traces: `COD5_GS_TRACE=1..3` (draws per frame, DMA starts, IMAGE packets), `COD5_DRAW_AT=<publish>` (one frame's
+  draws), `COD5_DEBUG_QUAD=1`, `COD5_TEX_TRACE=1`, `COD5_TEX_DUMP=<dir>`, `COD5_TRACE_SIF=1` (the EE service the
+  stream driver calls), `COD5_TRACE_RPC=1` (the game's calls to the IOP modules), `COD5_THREADS_AT=<frame>`.
+- Front end so far (pad script `1300:CROSS/6,2800:CROSS/6,3300:CROSS/6`): memory card check, the autosave notice
+  (Continue), the logos (ACTIVISI.pss, Rebel.pss: not played yet), "No save data" (Continue), Select Profile.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
