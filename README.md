@@ -10,7 +10,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
-![Status](https://img.shields.io/badge/status-main%20menu-e0a100)
+![Status](https://img.shields.io/badge/status-level%201%20loads-e0a100)
 
 </div>
 
@@ -31,13 +31,15 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Code images found: the main executable and one SN Systems DLL (the movie player, `MISC/MPEG_DLL.ASR`) | ✅ |
 | Library symbol map for the stripped executable (matcher + the game's own DLL export table + reading) | ✅ for what the boot and the front end reach |
 | IOP sound/stream modules (LIBSD, SDRDRV, Rebellion's STREAM) translated to C++ | ✅ |
-| VU1 (11 images) and VU0 (1 image) microprograms translated to C++ | ✅ translated; the front end does not run VU1 yet |
+| VU1 (11 images) and VU0 (1 image) microprograms translated to C++ | ✅ running in level 1 (~4,500 VU1 calls a frame) |
 | Boot, memory card check, notices, title screen | ✅ (offscreen captures) |
 | Title screen and main menu (CAMPAIGN / OPTIONS, Campaign → New Game) | ✅ |
 | Movies (logos, attract, level intros) | ❌ skipped: the DLL's player is not replaced yet |
 | Sound and music | ⏳ untested (the modules run; nothing listened to yet) |
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
-| 3D, gameplay | ⏳ |
+| Level 1 loads and runs, HUD | ✅ (offscreen captures, ~30 frames/s) |
+| 3D in levels | 🟡 world geometry drawn; near meshes (weapon / characters) wrong; shadow passes skipped |
+| Gameplay | ⏳ |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | ⏳ |
 | Save states | ⏳ untested |
 | Linux build | ⏳ |

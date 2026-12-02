@@ -144,6 +144,37 @@ Each line: what stopped the run, and what answers it now.
   again (Continue), the **main menu** (CAMPAIGN / OPTIONS, ~frame 6300), Campaign → New Game (~7600).
   The attract movie (Attract.pss) is asked for on the title screen after a while.
 
+## Level 1 and the 3D (work in progress)
+
+Route: `tests/route_main_menu.pad` to Campaign, then Cross on New Game and the screens after it (~frame 7700 on);
+`FMV/NTSC/l1.pss` is asked for at ~8160 (skipped) and the level loads (L1_GCAN). Save states are the quickest way in
+(`--save-state ... --save-state-at N`, `--load-state`); they are kept outside the repository.
+
+Found and fixed on the way:
+- **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
+  2043-pair one), so micro memory as a whole matches no image. A call's program is the image whose words match micro
+  memory from the called pair to the pair after its E bit (cached per micro memory version and entry).
+- **MSCAL targets** are computed at run time and land anywhere: every pair of every image is a translated entry.
+- **Speed**: five images read flags (FSAND 0x2, FMAND) and were translated on the exact soft-float arithmetic
+  throughout (the level ran at a fraction of a frame per second; profile: 57% in vu1_473f3c, 35% in the exact ops).
+  Every pair is now on the fast path; each fast FMAC operation sets the MAC zero/sign bits and the status Z/S
+  (`fastFlags`): what Asura's clip and facing tests read. Underflow/overflow read as clear.
+- **VIF1 with TTE**: a tag's lower 64 bits are dropped and its upper two words stay in line with the data. The reader
+  from BoFDQ put two zero words in their place, which an UNPACK spanning a tag took as data: everything after was
+  misread (BASE 0xf72, MSCAL 0x2114...) and VU1 programs ran away. Each word keeps its lane so DIRECT starts at a qword.
+- A runaway VU1 loop (4 million cycles in one call) stops the program and is reported, rather than holding the game.
+- Other render targets: in a level Asura also draws into three 128-wide alpha-only buffers (FBP 0xe0, 0xe8, 0xf0:
+  shadow/stencil) and FBP 0x118 as Z24 (a depth pass). Only FBP 0 (the display) is drawn for now.
+- GIF: PRE sets PRIM in REGLIST too; an IMAGE packet's data may come in the next transfer; an XGKICK's packet is read
+  at the next kick or the program's end.
+
+State now: level 1 loads and runs (~30 frames/s in the offscreen window on the shared machine); the intro's
+letterbox and the HUD (compass, ammo, prompts) draw correctly. The world geometry projects small and plausible near
+the screen's centre, but a few near meshes (w 0.4..3: likely the player's weapon/arms and characters) come out as
+slabs and streaks across the screen: the next thing to read is the skinned-mesh VU1 path (bone matrices / indices).
+Bring-up switches: `COD5_FLAT=1` (each draw flat in its own colour), `COD5_DRAW_AT` + `COD5_DRAW_VERTS`,
+`COD5_VU1_TRACE=1` (per call, and each distinct BASE/OFFSET/ITOP/MSCAL value).
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
