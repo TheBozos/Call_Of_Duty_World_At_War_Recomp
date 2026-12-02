@@ -627,6 +627,27 @@ namespace cod5::gs
                 r.draw(d.material, kIdentity, d.vertices.data(), static_cast<uint32_t>(d.vertices.size()), d.texture);
             }
             r.clearClip();
+            // COD5_DEBUG_QUAD=1: a magenta square over the frame's top left (checks that published frames reach the window).
+            if (std::getenv("COD5_DEBUG_QUAD"))
+            {
+                Material m;
+                m.textured = false;
+                m.directColour = true;
+                m.blend = Material::Blend::Opaque;
+                m.depthTest = false;
+                m.depthWrite = false;
+                const float x0 = s.originX + 16, y0 = s.originY + 16, x1 = x0 + 96, y1 = y0 + 96;
+                Vertex q[6];
+                const float xy[6][2] = {{x0, y0}, {x1, y0}, {x0, y1}, {x1, y0}, {x1, y1}, {x0, y1}};
+                for (int k = 0; k < 6; ++k)
+                {
+                    q[k].x = xy[k][0];
+                    q[k].y = xy[k][1];
+                    q[k].z = 0;
+                    q[k].rgba = 0x80ff00ffu;
+                }
+                r.draw(m, kIdentity, q, 6);
+            }
             r.endFrame();
             if (trace() && (trace() >= 2 || g_frames % 60 == 0))
                 std::printf("[cod5:gs] frame %llu: %llu sends, %zu draws, %llu triangles, %llu missing textures, %llu uploads, "
