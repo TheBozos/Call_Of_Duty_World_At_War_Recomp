@@ -15,6 +15,28 @@ namespace cod5
 {
     namespace
     {
+        void returnValue(R5900Context *ctx, int64_t v)
+        {
+            ctx->r[2].ud[0] = static_cast<uint64_t>(v);
+            ctx->pc = ctx->r[31].uw[0];
+        }
+
+        // The movie DLL (MISC/MPEG_DLL.ASR, an SN Systems relocatable module: docs/RECOMP_NOTES.md) is never loaded: its
+        // code would run from wherever the heap put it, which nothing recompiled. 0x245590 loads it for the movie
+        // wrapper (0x41fd40..): nothing loaded (0), so the wrapper does not unload it either.
+        void movieDllLoad(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 0); }
+
+        // Asura_PS2_FMV::Play(path, ...) (0x245450): calls the DLL's PlayInternal through the import the SN linker patches
+        // (jal 0 at 0x245540). Answered as its own path without the DLL answers (1). The movies themselves (FFmpeg, the
+        // engine's MPEG decoder) are a later step: each one asked for is logged.
+        void moviePlay(uint8_t *ram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t path = ctx->r[4].uw[0] & 0x1ffffffu;
+            std::printf("[cod5:movie] vblank %llu: %s (not played yet)\n",(unsigned long long)bozo::port::vblankCount(rt),
+                        path ? reinterpret_cast<const char *>(ram + path) : "(null)");
+            returnValue(ctx, 1);
+        }
+
         bool nativeInstruction(uint8_t *, R5900Context *, Runtime *, uint32_t pc)
         {
             switch (pc)
@@ -29,6 +51,8 @@ namespace cod5
     {
         cod5::gs::install(r, libraries, rt.memory.ram(), &rt);
         cod5::installModuleLoads(r);
+        r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
+        r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play
         r.nativeGraphics(&nativeInstruction);
     }
 } // namespace cod5
