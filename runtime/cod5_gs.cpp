@@ -10,6 +10,7 @@
 // is the DMAC interrupt the game's handler waits for. sceGsSyncV publishes the frame. VU1 programs (MSCAL) are not run
 // yet: counted (COD5_GS_TRACE=1).
 #include "cod5_gs.h"
+#include "cod5_vu1.h"
 
 #include "bozo/ee/dispatcher.h"
 #include "bozo/libs/libraries.h"
@@ -530,42 +531,27 @@ namespace cod5::gs
                     std::memcpy(v, q, 16);
                     w.insert(w.end(), v, v + 4);
                 });
-            uint32_t cl = 1, wl = 1;
             size_t i = 2; // (the first tag's VIF words)
             while (i < w.size())
             {
-                const uint32_t code = w[i++];
-                const uint32_t cmd = (code >> 24) & 0x7f, num = (code >> 16) & 0xff, imm = code & 0xffff;
-                if (cmd >= 0x60) // UNPACK: stepped over (VU1's data, for its programs)
+                const uint32_t code = w[i];
+                const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
+                if (cmd == 0x50 || cmd == 0x51) // DIRECT, DIRECTHL: a GIF stream of imm qwords (0: 65536)
                 {
-                    const uint32_t vn = (cmd >> 2) & 3, vl = cmd & 3;
-                    const uint32_t n = num ? num : 256;
-                    uint32_t vectors = n;
-                    if (wl > cl)
-                        vectors = cl * (n / wl) + std::min(n % wl, cl);
-                    const uint32_t bits = (32u >> vl) * (vn + 1) * vectors;
-                    i += (bits + 31) / 32;
-                    continue;
-                }
-                switch (cmd)
-                {
-                case 0x01: cl = imm & 0xff; wl = (imm >> 8) & 0xff; if (!wl) wl = 256; break; // STCYCL
-                case 0x14: case 0x15: case 0x17: ++g_gs.vu1Calls; break; // MSCAL, MSCALF, MSCNT: VU1 programs (not run)
-                case 0x20: i += 1; break; // STMASK
-                case 0x30: case 0x31: i += 4; break; // STROW, STCOL
-                case 0x4a: i += static_cast<size_t>(num ? num : 256) * 2; break; // MPG
-                case 0x50: case 0x51: // DIRECT, DIRECTHL: a GIF stream of imm qwords (0: 65536)
-                {
+                    ++i;
                     i = (i + 3) & ~size_t(3);
                     const uint32_t qwc = imm ? imm : 0x10000;
                     const uint32_t have = static_cast<uint32_t>(std::min<size_t>(qwc, (w.size() - i) / 4));
                     const size_t start = i;
                     gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &w[start + 4 * k], 16); }, have);
                     i += static_cast<size_t>(qwc) * 4;
-                    break;
+                    continue;
                 }
-                default: break; // NOP, OFFSET, BASE, ITOP, STMOD, MSKPATH3, MARK, FLUSH*: nothing to do natively
-                }
+                if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17)
+                    ++g_gs.vu1Calls;
+                // UNPACK, MPG, the VU1 programs (MSCAL / MSCNT: their XGKICKs come back through vu1Packet), the VIF
+                // registers: runtime/cod5_vu1.cpp.
+                i = cod5::vu1::command(w.data(), i, w.size());
             }
         }
 
@@ -635,8 +621,18 @@ namespace cod5::gs
         }
     } // namespace
 
+    namespace
+    {
+        // A GIF packet chain a VU1 program kicked (PATH1).
+        void vu1Packet(const uint8_t *qwords, uint32_t count)
+        {
+            gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, qwords + 16u * k, 16); }, count);
+        }
+    } // namespace
+
     void install(bozo::port::Registry &registry, bozo::libs::Libraries &libraries, uint8_t *ram, Runtime *rt)
     {
+        cod5::vu1::setGifSink(vu1Packet);
         g_ram = ram;
         g_rt = rt;
         libraries.dmaStarted = dmaStarted;

@@ -82,11 +82,21 @@ add_custom_command(OUTPUT ${cod5_sources}
           --externals ${cod5_externals} --symbols ${cod5_symbols} --report ${cod5_prep}/cod5_report.txt
   DEPENDS bozo-recomp ${cod5_image} ${cod5_externals} ${cod5_symbols}
   COMMENT "Recompiling SLUS_217.46")
+# The VU1 microprograms of .vutext as C++ (tools/cod5_vu1_gen.py; runtime/cod5_vu1.cpp runs them). Entries beyond
+# micro address 0 and the pairs after each E bit: recomp/cod5_vu1_entries.txt (MSCAL targets the runs reported).
+set(cod5_vu1_cpp ${cod5_prep}/cod5_vu1_programs.cpp)
+set(cod5_vu1_entries ${CMAKE_SOURCE_DIR}/recomp/cod5_vu1_entries.txt)
+add_custom_command(OUTPUT ${cod5_vu1_cpp}
+  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/cod5_vu1_gen.py ${cod5_elf} ${cod5_vu1_cpp} ${cod5_vu1_entries}
+  DEPENDS ${cod5_elf} ${cod5_vu1_entries} ${CMAKE_SOURCE_DIR}/tools/cod5_vu1_gen.py ${CMAKE_SOURCE_DIR}/tools/cod5_vu0_pairs.py
+  COMMENT "Translating the VU1 microprograms")
+list(APPEND cod5_sources ${cod5_vu1_cpp})
+set_source_files_properties(${cod5_vu1_cpp} PROPERTIES COMPILE_OPTIONS "-O2")
 add_custom_target(cod5_generate DEPENDS ${cod5_sources})
 
 add_library(cod5_game STATIC ${cod5_sources})
 target_link_libraries(cod5_game PUBLIC bozo_runtime_headers)
-target_include_directories(cod5_game PUBLIC ${cod5_gen})
+target_include_directories(cod5_game PUBLIC ${cod5_gen} PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
 target_compile_options(cod5_game PRIVATE -O1 -w -ffp-contract=off)
 
 # The IOP sound modules, statically compiled from the player's disc (tools/cod5_bozo_audio.py, docs/native-irx.md in
