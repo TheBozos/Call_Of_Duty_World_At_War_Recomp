@@ -1,7 +1,8 @@
-# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 342 functions.
+# Symbol map of SLUS_217.46: bozo_symbolmap.py match, 343 functions.
 mcHearAlarm 0x244608
 Ascii2Sjis__FUc 0x24e180
 decode_uleb128 0x422fe8
+sceGsResetPath 0x4244d8
 sceGsSyncPath 0x424578
 sceGsResetGraph 0x424678
 checkModelVersion 0x424818

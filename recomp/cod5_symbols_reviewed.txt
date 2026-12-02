@@ -76,3 +76,6 @@ sceCdGetError 0x427fa0 # S-command 4, its 4-byte result returned; called by Asur
 sceCdReadClock 0x428110 # S-command 1, 16-byte result, its 8 clock bytes copied to the argument (EyeToy's sceCdReadClock: 1)
 sceCdSync 0x427378 # (mode): mode 0 waits (sceCdDelayThread 0x4375b0, 0xfa0) on the N-command busy flag and sceSifCheckStatRpc of the N-command client (0x488b50), mode 1 polls them: EyeToy's sceCdSync, the same code
 sceCdSyncS 0x427418 # the same on the S-command client (0x489500), no busy flag: libcdvd's sceCdSyncS
+#
+# libgraph.
+sceGsResetPath 0x4244d8 # VIF1_FBRST = 1, VIF1_ERR = 2, VU1 reset through vi registers (ctc2 / cfc2 loop), GIF_CTRL: EyeToy's sceGsResetPath, the same code; between sceGsResetGraph and sceGsSyncPath (0x424578)
