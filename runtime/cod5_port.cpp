@@ -28,6 +28,7 @@ namespace cod5
     void install(Runtime &rt, bozo::port::Registry &r, bozo::libs::Libraries &libraries)
     {
         cod5::gs::install(r, libraries, rt.memory.ram(), &rt);
+        cod5::installModuleLoads(r);
         r.nativeGraphics(&nativeInstruction);
     }
 } // namespace cod5

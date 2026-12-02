@@ -7,6 +7,8 @@
 #include "bozo/audio/mixer.h"
 #include "bozo/libs/guest.h"
 #include "bozo/libs/libraries.h"
+#include "bozo/port.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +24,95 @@ namespace cod5
     {
         std::unique_ptr<bozo::native::irx::CompiledLibraries> sound;
         bozo::libs::Libraries *g_libraries = nullptr;
+
+        // The game reads each IRX itself (0x240900: memalign, its file read, sceSifAllocIopHeap, sceSifSetDma to the IOP
+        // heap) and starts it with sceSifLoadModuleBuffer(iop address): no name reaches the module loader. The bytes the
+        // game sends to IOP memory are kept here by destination, from an ELF header on, so the load can name the module
+        // by its .iopmod name.
+        struct SentImage
+        {
+            uint32_t address = 0;
+            std::vector<uint8_t> bytes;
+        };
+        std::vector<SentImage> g_sent;
+
+        void keepSent(uint32_t address, const uint8_t *bytes, uint32_t count)
+        {
+            if (count >= 4 && bytes[0] == 0x7f && bytes[1] == 'E' && bytes[2] == 'L' && bytes[3] == 'F')
+            {
+                std::erase_if(g_sent, [&](const SentImage &s) { return s.address == address; });
+                g_sent.push_back({address, std::vector<uint8_t>(bytes, bytes + count)});
+                if (g_sent.size() > 16)
+                    g_sent.erase(g_sent.begin());
+                return;
+            }
+            for (SentImage &s : g_sent) // a later piece of the same image
+                if (address == s.address + s.bytes.size() && s.bytes.size() + count <= 0x100000u)
+                {
+                    s.bytes.insert(s.bytes.end(), bytes, bytes + count);
+                    return;
+                }
+        }
+
+        // The disc's modules by the name in their .iopmod section (IRX/*.IRX).
+        struct KnownModule
+        {
+            const char *iopmod, *file;
+        };
+        constexpr KnownModule kModules[] = {
+            {"Sound_Device_Library", "LIBSD.IRX"}, {"sdr_driver", "SDRDRV.IRX"},   {"multi_streamer", "STREAM.IRX"},
+            {"padman", "PADMAN.IRX"},              {"sio2man", "SIO2MAN.IRX"},     {"mcman", "MCMAN.IRX"},
+            {"mcserv", "MCSERV.IRX"},              {"cdvd_st_driver", "CDVDSTM.IRX"},
+        };
+
+        std::string moduleAt(uint32_t address)
+        {
+            for (const SentImage &s : g_sent)
+                if (s.address == address)
+                    for (const KnownModule &m : kModules)
+                    {
+                        const std::string name = m.iopmod;
+                        auto at = std::search(s.bytes.begin(), s.bytes.end(), name.begin(), name.end());
+                        if (at != s.bytes.end() && (at + name.size() == s.bytes.end() || *(at + name.size()) == 0))
+                            return m.file;
+                    }
+            return {};
+        }
+
+        int32_t loadByName(const std::string &file, const std::vector<std::string> &arguments)
+        {
+            // Answered at their EE APIs by BozoEngine's native pad, memory-card and CD stream libraries.
+            if (file == "SIO2MAN.IRX" || file == "PADMAN.IRX" || file == "MCMAN.IRX" || file == "MCSERV.IRX" ||
+                file == "CDVDSTM.IRX")
+                return 1;
+            if (file == "LIBSD.IRX" || file == "SDRDRV.IRX" || file == "STREAM.IRX")
+                return sound->startImage(file + ";1", arguments);
+            return -1;
+        }
+
+        // sceSifLoadModuleBuffer(iop address, args length, args): the module named from the bytes sent there.
+        void loadModuleBuffer(uint8_t *ram, R5900Context *ctx, Runtime *)
+        {
+            const uint32_t address = ctx->r[4].uw[0], length = ctx->r[5].uw[0], args = ctx->r[6].uw[0] & 0x1ffffffu;
+            std::vector<std::string> arguments;
+            for (uint32_t at = 0; args && at < length && at < 0x400;)
+            {
+                std::string a(reinterpret_cast<const char *>(ram + args + at));
+                at += static_cast<uint32_t>(a.size()) + 1;
+                if (!a.empty())
+                    arguments.push_back(a);
+            }
+            const std::string file = moduleAt(address);
+            const int32_t result = file.empty() ? -1 : loadByName(file, arguments);
+            std::printf("[cod5:iop] load buffer %x: %s -> %d\n", address, file.empty() ? "(not recognised)" : file.c_str(), result);
+            ctx->r[2].ud[0] = static_cast<uint64_t>(static_cast<int64_t>(result));
+            ctx->pc = ctx->r[31].uw[0];
+        }
+    }
+
+    void installModuleLoads(bozo::port::Registry &r)
+    {
+        r.registerFunction(0x43c328, loadModuleBuffer); // sceSifLoadModuleBuffer
     }
 
     void installAudio(bozo::libs::Libraries &libraries, uint8_t *)
@@ -43,6 +134,7 @@ namespace cod5
                     std::printf(" %02x", bytes[i]);
                 std::printf("\n");
             }
+            keepSent(address, bytes, count);
             sound->writeBuffer(address, bytes, count);
         };
         libraries.sif.allocateBuffer = [](uint32_t bytes) { return sound->allocateBuffer(bytes); };
@@ -55,15 +147,9 @@ namespace cod5
                 name.resize(version);
             for (char &c : name)
                 c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            std::printf("[cod5:iop] load %s\n", path.c_str());
-            // Answered at their EE APIs by BozoEngine's native pad, memory-card and CD stream libraries.
-            if (name == "SIO2MAN.IRX" || name == "PADMAN.IRX" || name == "MCMAN.IRX" || name == "MCSERV.IRX" ||
-                name == "CDVDSTM.IRX")
-                return 1;
-            if (name == "LIBSD.IRX" || name == "SDRDRV.IRX" || name == "STREAM.IRX")
-                return sound->startImage(name + ";1", arguments);
-            std::printf("[cod5:iop] module load not answered: %s\n", path.c_str());
-            return -1;
+            const int32_t result = loadByName(name, arguments);
+            std::printf("[cod5:iop] load %s -> %d\n", path.c_str(), result);
+            return result;
         };
     }
 
