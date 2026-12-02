@@ -48,6 +48,12 @@ namespace cod5
         // programs run natively).
         void vifReset(uint8_t *, R5900Context *ctx, Runtime *) { ctx->pc = ctx->r[31].uw[0]; }
 
+        // libdev's VU helpers read and write VU0/VU1's control registers (cfc2 / ctc2 FBRST 28, VPU-STAT 29): the status
+        // reads 0x425790 (VU0) and 0x4258a0 (VU1) answer idle (0), as do the break helpers built on them (0x425700,
+        // 0x425810: 0, nothing stopped); the FBRST setters (0x425760, 0x425870: called with 1 at the VU resets 0x244838 and
+        // 0x264ef8) and VU1's reset (0x4257f8) have nothing to set.
+        void returnZero(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 0); }
+
         bool nativeInstruction(uint8_t *, R5900Context *, Runtime *, uint32_t pc)
         {
             switch (pc)
@@ -69,6 +75,13 @@ namespace cod5
         r.registerFunction(0x4258f8, vifReset);       // VIF0 reset
         r.registerFunction(0x425930, vifReset);       // VIF1 reset
         r.registerFunction(0x4256e8, vifReset);       // VU0 reset (FBRST |= 2), called after VIF0's by 0x244830
+        r.registerFunction(0x4257f8, vifReset);       // VU1 reset (FBRST |= 0x200), called after VIF1's by 0x264ef0
+        r.registerFunction(0x425760, vifReset);       // VU0 FBRST bit 2 set/clear
+        r.registerFunction(0x425870, vifReset);       // VU1 FBRST bit 10 set/clear
+        r.registerFunction(0x425790, returnZero);     // VU0 status (VPU-STAT): idle
+        r.registerFunction(0x4258a0, returnZero);     // VU1 status (VPU-STAT): idle
+        r.registerFunction(0x425700, returnZero);     // VU0 break: nothing to stop
+        r.registerFunction(0x425810, returnZero);     // VU1 break: nothing to stop
         // Native graphics: every GIF/VIF/GS/graphics DMA register access then stops the run unless it is a native site
         // here. Opt-in (COD5_NATIVE_GRAPHICS=1) until Asura's register sites are all replaced (as JC2_Recomp does);
         // meanwhile BozoEngine's I/O library completes them (STR cleared, D_STAT, the DMAC interrupt) and
