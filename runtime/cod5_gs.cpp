@@ -55,6 +55,7 @@ namespace cod5::gs
             uint64_t bitbltbuf = 0, trxpos = 0, trxreg = 0;
             std::vector<uint8_t> image;
             bool imaging = false;
+            uint32_t imageLeft = 0; // an IMAGE packet's qwords still to come (its data may follow in the next transfer)
             uint32_t rgba = 0x80808080u;
             float s = 0, t = 0, q = 1.0f;
             uint32_t uv = 0, fog = 0xff;
@@ -371,12 +372,16 @@ namespace cod5::gs
             }
         }
 
+        template <typename Get> void imageData(Get get, uint32_t &at, uint32_t count);
+
         // One GIF stream of `count` qwords (get(i, q): the i-th). Returns the qwords read.
         template <typename Get>
         uint32_t gifStream(Get get, uint32_t count)
         {
             Gs &gs = g_gs;
             uint32_t at = 0;
+            if (gs.imageLeft)
+                imageData(get, at, count);
             for (int guard = 0; guard < 1 << 20 && at < count; ++guard)
             {
                 uint64_t tag[2];
@@ -434,7 +439,22 @@ namespace cod5::gs
                         std::printf("[cod5:gs] IMAGE %u qwords (of %u left), transfer %s, %zu bytes so far, bitbltbuf %016llx trxreg %016llx\n",
                                     nloop, count - at, gs.imaging ? "open" : "closed", gs.image.size(),
                                     (unsigned long long)gs.bitbltbuf, (unsigned long long)gs.trxreg);
-                    for (uint32_t l = 0; l < nloop && at < count; ++l)
+                    gs.imageLeft = nloop;
+                    imageData(get, at, count);
+                }
+            }
+            return at;
+        }
+
+        // An IMAGE packet's data, as far as this transfer has it (the rest continues the next transfer on the path, as the
+        // GIF keeps a packet open between transfers: Asura sends the tag in one DIRECT and the texels in the next).
+        template <typename Get>
+        void imageData(Get get, uint32_t &at, uint32_t count)
+        {
+            Gs &gs = g_gs;
+            {
+                {
+                    for (; gs.imageLeft && at < count; --gs.imageLeft)
                     {
                         uint64_t q[2];
                         get(at++, q);
@@ -456,7 +476,6 @@ namespace cod5::gs
                     }
                 }
             }
-            return at;
         }
 
         const uint8_t *qwordAt(uint8_t *ram, uint8_t *spr, uint32_t address)
