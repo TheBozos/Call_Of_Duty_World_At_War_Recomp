@@ -190,6 +190,11 @@ namespace cod5::gs
                     m.colourMask |= 1u << k;
             if (m.colourMask == 0 && !m.depthWrite)
                 gs.skip = true;
+            // Asura draws its frame into FBP 0 (512 wide; Flip shows it). Its other targets in a level: three 128-wide,
+            // alpha-only buffers (FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures) and FBP 0x118 drawn as Z24 (a depth
+            // pass). Those passes are not the screen: skipped until they get render targets of their own.
+            if ((gs.frame[c] & 0x1ffu) != 0)
+                gs.skip = true;
             m.directColour = !tme;
             if (fge)
             {
