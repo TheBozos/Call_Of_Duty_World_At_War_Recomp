@@ -568,6 +568,34 @@ namespace cod5::gs
             if (!g_open)
                 r.beginFrame(s);
             static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            // COD5_DRAW_AT=<frame>: every draw of that frame (its vertices' extent, first colour, TEX0, blend, clip).
+            static const long long drawAt = std::getenv("COD5_DRAW_AT") ? std::atoll(std::getenv("COD5_DRAW_AT")) : -1;
+            if (static_cast<long long>(g_frames) == drawAt)
+            {
+                std::printf("[cod5:draw] frame %llu: screen origin %.1f,%.1f size %.0fx%.0f, %zu draws, xyoffset %016llx "
+                            "frame %016llx scissor %016llx\n",
+                            (unsigned long long)g_frames, s.originX, s.originY, s.width, s.height, g_pending.size(),
+                            (unsigned long long)g_gs.xyoffset[0], (unsigned long long)g_gs.frame[0],
+                            (unsigned long long)g_gs.scissor[0]);
+                int n = 0;
+                for (const PendingDraw &d : g_pending)
+                {
+                    if (n++ >= 80)
+                        break;
+                    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                    for (const auto &v : d.vertices)
+                    {
+                        x0 = std::min(x0, v.x); y0 = std::min(y0, v.y); x1 = std::max(x1, v.x); y1 = std::max(y1, v.y);
+                    }
+                    const auto &v = d.vertices.front();
+                    std::printf("[cod5:draw]  %3d: %4zu verts x %.1f..%.1f y %.1f..%.1f z %.0f rgba %08x uv %.3f,%.3f tex0 %016llx "
+                                "tme %d blend %d%d%d%d mask %x depth %d/%d clip %.0f,%.0f..%.0f,%.0f%s\n",
+                                n, d.vertices.size(), x0, x1, y0, y1, v.z, v.rgba, v.u, v.v,
+                                (unsigned long long)d.material.tex0, d.material.textured, d.material.blendA, d.material.blendB,
+                                d.material.blendC, d.material.blendD, d.material.colourMask, d.material.depthTest,
+                                d.material.depthWrite, d.clip[0], d.clip[1], d.clip[2], d.clip[3], d.texture ? "" : " (no texture)");
+                }
+            }
             for (PendingDraw &d : g_pending)
             {
                 r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
