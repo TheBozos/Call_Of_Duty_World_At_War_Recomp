@@ -110,6 +110,32 @@ namespace cod5
         }
     }
 
+    // COD5_TRACE_RPC=1: every call the game makes to the IOP modules' RPC servers (service, command, send bytes' first
+    // words), from frame COD5_TRACE_RPC_FROM on (each server wrapped once, when the trace first sees it).
+    void traceRpc()
+    {
+        static const bool on = std::getenv("COD5_TRACE_RPC") != nullptr;
+        static const uint64_t from = std::getenv("COD5_TRACE_RPC_FROM") ? std::strtoull(std::getenv("COD5_TRACE_RPC_FROM"), nullptr, 10) : 0;
+        static std::set<uint32_t> wrapped;
+        if (!on || !g_libraries)
+            return;
+        for (auto &[service, handler] : g_libraries->sif.servers)
+            if (wrapped.insert(service).second)
+                handler = [service, from, inner = handler](bozo::libs::Libraries &l, bozo::libs::Guest &g,
+                                                          const bozo::libs::NativeRpcRequest &r)
+                {
+                    if (l.framesEnded >= from && service != 0x80000701u) // (not libsdr's sound calls)
+                    {
+                        std::printf("[cod5:rpc] frame %llu %x/%x send %x (%u) receive %x (%u):", (unsigned long long)l.framesEnded,
+                                    service, r.command, r.send, r.sendBytes, r.receive, r.receiveBytes);
+                        for (uint32_t i = 0; i < r.sendBytes && i < 64; i += 4)
+                            std::printf(" %08x", g.read32(r.send + i));
+                        std::printf("\n");
+                    }
+                    inner(l, g, r);
+                };
+    }
+
     void installModuleLoads(bozo::port::Registry &r)
     {
         r.registerFunction(0x43c328, loadModuleBuffer); // sceSifLoadModuleBuffer
@@ -125,7 +151,11 @@ namespace cod5
         sound->useNativeDiscFiles();
         // The IOP's clock moves with its timers and the EE, not with the modules' instruction counts (as BoFDQ's).
         sound->useWorkFreeClock();
-        libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(cycle); };
+        libraries.audioProvider = [](uint64_t cycle)
+        {
+            traceRpc();
+            return sound->advanceTo(cycle);
+        };
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)
         {
             // COD5_TRACE_SIF=<most>: the SIF DMA transfers into the IOP's memory (address, size, first bytes).
