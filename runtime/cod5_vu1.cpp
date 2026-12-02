@@ -98,9 +98,8 @@ namespace cod5::vu1
         }
 
         // XGKICK: the GIF packets from the qword up to the one with EOP, through the GS reader as PATH1.
-        void kick(Vu1Io &io, uint32_t qword)
+        void sendPacket(Vu1Io &io, uint32_t qword)
         {
-            ++g_kicks;
             if (!g_sink)
                 return;
             static std::vector<uint8_t> packet;
@@ -126,6 +125,26 @@ namespace cod5::vu1
             g_sink(packet.data(), static_cast<uint32_t>(packet.size() / 16));
         }
 
+        // XGKICK starts a GIF transfer that reads VU memory while the program runs on: Asura's programs write the last of
+        // a packet after kicking it. So a kick's packet is read when the next XGKICK comes, or when the program stops
+        // (its E bit), not at the kick itself (which caught stale vertices: triangles streaking across the screen).
+        bool g_kickPending = false;
+        uint32_t g_kickQword = 0;
+        void kick(Vu1Io &io, uint32_t qword)
+        {
+            ++g_kicks;
+            if (g_kickPending)
+                sendPacket(io, g_kickQword);
+            g_kickPending = true;
+            g_kickQword = qword;
+        }
+        void kickEnd(Vu1Io &io)
+        {
+            if (g_kickPending)
+                sendPacket(io, g_kickQword);
+            g_kickPending = false;
+        }
+
         // MSCAL / MSCALF (start at imm), MSCNT (go on): TOP and ITOP latched, the double buffer flipped, the program run.
         void start(bool call, uint32_t imm)
         {
@@ -148,6 +167,7 @@ namespace cod5::vu1
             io.kick = kick;
             const uint32_t from = call ? (imm * 8u) & 0x3fffu : g_vu.pc;
             g_vu.pc = p->run(&g_ctx, io, from);
+            kickEnd(io);
             // COD5_VU1_TRACE=1: each call's program, entry, cycles and end (the first 200, and every slow one).
             static int traced = 0;
             if (trace() && (traced++ < 200 || io.cycles > 200000u))
