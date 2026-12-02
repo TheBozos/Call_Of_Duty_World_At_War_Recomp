@@ -74,3 +74,5 @@ sceSifSyncIop 0x43c710 # sceSifGetReg(4) & 0x40000 (SIF_REG_SMFLAG's reset-done 
 sceCdGetDiskType 0x427ee0 # S-command 3, its 4-byte result returned (EyeToy's sceCdGetDiskType: 3); the boot (0x242748, through 0x427f78) calls it after sceCdInit
 sceCdGetError 0x427fa0 # S-command 4, its 4-byte result returned; called by Asura's TOC cache (0x245428) after a search
 sceCdReadClock 0x428110 # S-command 1, 16-byte result, its 8 clock bytes copied to the argument (EyeToy's sceCdReadClock: 1)
+sceCdSync 0x427378 # (mode): mode 0 waits (sceCdDelayThread 0x4375b0, 0xfa0) on the N-command busy flag and sceSifCheckStatRpc of the N-command client (0x488b50), mode 1 polls them: EyeToy's sceCdSync, the same code
+sceCdSyncS 0x427418 # the same on the S-command client (0x489500), no busy flag: libcdvd's sceCdSyncS
