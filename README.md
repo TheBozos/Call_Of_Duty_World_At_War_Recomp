@@ -60,7 +60,7 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 |---|
 | <img src="docs/screenshots/level1_wip.png" width="420"> |
 
-| Level 1, opening cutscene | Level 1, in game (stormy sky, textures in their own palettes) |
+| Level 1, opening cutscene | Level 1, in game |
 |---|---|
 | <img src="docs/screenshots/level1_cutscene.png" width="420"> | <img src="docs/screenshots/level1_textures.png" width="420"> |
 

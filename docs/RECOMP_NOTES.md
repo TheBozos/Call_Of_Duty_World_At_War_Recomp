@@ -198,14 +198,18 @@ Found and fixed on the way:
   pairs apart and reads the flags after each, which read at once took the second vertex's judgement for both. (No
   visible change in the frames checked.)
 
+- **Status flag latency**: FSAND reads the status flags 4 cycles late too (`statusPipe`): the clipper sets Q's sign
+  with ADDq.w vf0 and computes -Q the pair after, and its FSAND four pairs on wants Q's.
+- **The glow chain's memory overlaps the textures**: its buffers (FBP 0x150..0x19f, blocks 0x2a00..0x33ff) share GS
+  memory with the 4- and 8-bit textures uploaded at block 0x3000 on (used earlier in the frame). Skipping every texture
+  read in that range dropped the sky (the blue sky at block 0x3000), grass and more: only 32/24/16-bit reads there
+  are the glow's. Found with `COD5_VU1_TRACE_CALL=<n>` (a VU1 call traced pair by pair, its kicks and packets) and
+  `COD5_GS_CALL=<n>` (that call's vertices, triangles and skipped batches); the draw dump gives each draw's call.
+
 State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine). The opening cutscene (a daytime
-training camp: soldiers, buildings, trees, blue sky, shadows) and the first in-game views (stormy sky, wooden walls)
-draw whole; the view turns with the right stick (pad script `RRIGHT`, `RUP`...). Still wrong or missing:
-- Some sky faces come out of vu1_473f3c (entry 0x330) as slivers: in publish 604 of the level route, one face's
-  three vertices are the same point (x 2127, y 1766) and the next face stops at x 2127, so the top right of the
-  screen stays black. Neither the clip flag latency nor modelling the GIF reading a kicked packet while the program
-  runs (tried, no change, not kept) explains it; next: trace that call's clipping path.
-- The glow chain (FBP 0x150..0x19f) is left out; the sky box's edges show.
+training camp: soldiers, a jeep, buildings, trees, grass, sky, shadows) and the first in-game views draw whole; the
+view turns with the right stick (pad script `RRIGHT`, `RUP`...). Still missing: the glow chain (FBP 0x150..0x19f,
+left out); the sky box's edges may show.
 
 ## Stages
 

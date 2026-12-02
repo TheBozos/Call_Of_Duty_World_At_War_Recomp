@@ -27,7 +27,10 @@ namespace cod5::vu1
         void (*kick)(Vu1Io &, uint32_t qword) = nullptr;
         uint64_t cycles = 0;
         uint32_t fault = ~0u; // a pc the translation does not have
+        bool trace = false; // COD5_VU1_TRACE_CALL: this call's pairs are traced (vu1TracePair)
     };
+    // Each pair of a traced call: its pc, cycle, Q, and the registers changed since the last pair (cod5_vu1.cpp).
+    void vu1TracePair(Vu1Io &io, R5900Context *ctx, uint32_t pc, uint32_t cycle, uint32_t q);
 
     inline uint8_t *quad(Vu1Io &io, uint32_t index) { return io.mem + ((index & 0x3FFu) << 4); }
     inline void vu1Lq(Vu1Io &io, Vec &d, uint32_t index, uint32_t dest)
@@ -182,6 +185,7 @@ namespace cod5::vu1
     void setGifSink(GifSink sink);
     // The program whose packets are being read (its index << 16 | its entry), and a program's name by that value.
     uint32_t source();
+    uint64_t callNumber(); // the running count of VU1 calls (the one being run, or the last)
     const char *programName(uint32_t source);
 
     // VIF1's command at w[i] (a code, then its data): run, the index past it returned. DIRECT / DIRECTHL are not

@@ -91,9 +91,12 @@ namespace cod5::gs
             uint64_t frame = 0; // FRAME_n it drew into
             uint64_t test = 0, zbuf = 0; // TEST_n, ZBUF_n (for the draw dump)
             uint32_t source = 0xffffffffu; // the VU1 program and entry that kicked it (0xffffffff: a DMA chain)
+            uint64_t call = 0; // the VU1 call's number (COD5_VU1_TRACE_CALL)
         };
         std::vector<PendingDraw> g_pending;
         bool g_fromVu1 = false;
+        bool g_debugPacket = false; // COD5_GS_CALL
+        bool g_bigShow = false; // the frame being built is COD5_DRAW_AT's (set at publish)
         uint64_t g_tagKinds[4] = {};
 
         // The context the primitive draws with (PRIM.CTXT, or PRMODE's when PRMODECONT says so).
@@ -121,7 +124,7 @@ namespace cod5::gs
             {
                 PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
                               gs.batchKey[8], gs.batchKey[5], gs.batchKey[6],
-                              g_fromVu1 ? cod5::vu1::source() : 0xffffffffu};
+                              g_fromVu1 ? cod5::vu1::source() : 0xffffffffu, g_fromVu1 ? cod5::vu1::callNumber() : 0};
                 g_pending.push_back(std::move(d));
                 ++gs.batches;
             }
@@ -209,8 +212,9 @@ namespace cod5::gs
                     gs.uvScale[1] = th / sc.height;
                     sampled = true;
                 }
-                else if (glowChain(tbp / 32u))
-                    gs.skip = true; // (the glow chain's buffers, and reads at offsets inside them)
+                else if (glowChain(tbp / 32u) && ((tex0 >> 20) & 0x3fu) <= 2u)
+                    gs.skip = true; // (the glow chain's buffers, and reads at offsets inside them: 32/24/16-bit. Its
+                                    // memory overlaps the 4- and 8-bit textures at block 0x3000 on, read as textures.)
                 else if ((tbp & 31u) == 0)
                     if (const auto found = g_targets.find(tbp / 32u); found != g_targets.end())
                     {
@@ -228,6 +232,8 @@ namespace cod5::gs
                     if (!gs.texture)
                     {
                         ++gs.missingTextures;
+                        if (g_bigShow)
+                            std::printf("[cod5:draw] missing texture TEX0 %016llx\n", (unsigned long long)tex0);
                         gs.skip = true; // not uploaded (texels sent another way): not drawn yet
                     }
                 }
@@ -388,7 +394,6 @@ namespace cod5::gs
 
         // COD5_BIG_TRIANGLES=1: per frame, the triangles wider or taller than the screen by the source that made them
         // (a VU1 program and entry, or 0xffffffff for the DMA chains), printed at COD5_DRAW_AT.
-        bool g_bigShow = false; // the frame being built is COD5_DRAW_AT's (set at publish)
         bool g_seqFrame = false; // the frame being built is COD5_VIF_SEQ's
         std::map<uint32_t, std::pair<uint64_t, uint64_t>> g_bigBySource; // source -> (big, all)
         void triangle(const GsVertex &a, const GsVertex &b, const GsVertex &c)
@@ -415,6 +420,10 @@ namespace cod5::gs
                 }
             }
             openBatch();
+            if (g_debugPacket)
+                std::printf("[cod5:gscall] triangle (%.1f %.1f) (%.1f %.1f) (%.1f %.1f) skip %d tex0 %016llx frame %016llx%s", a.x, a.y,
+                            b.x, b.y, c.x, c.y, g_gs.skip, (unsigned long long)g_gs.tex0[context()],
+                            (unsigned long long)g_gs.frame[context()], "\n");
             for (const GsVertex *g : {&a, &b, &c})
                 g_gs.batch.push_back(toVertex(*g));
             ++g_gs.triangles;
@@ -424,6 +433,9 @@ namespace cod5::gs
         void kickVertex(uint32_t x, uint32_t y, uint32_t z, uint32_t fog, bool adc)
         {
             Gs &gs = g_gs;
+            if (g_debugPacket)
+                std::printf("[cod5:gscall] vertex %.1f %.1f z %u adc %d prim %llx queued %u%s", x / 16.0, y / 16.0, z, adc,
+                            (unsigned long long)gs.prim, gs.queued, "\n");
             const GsVertex v{static_cast<float>(x) / 16.0f, static_cast<float>(y) / 16.0f, static_cast<float>(z), gs.s, gs.t, gs.q,
                              static_cast<float>(gs.uv & 0x3fff) / 16.0f, static_cast<float>((gs.uv >> 16) & 0x3fff) / 16.0f,
                              static_cast<float>(fog), gs.rgba};
@@ -925,7 +937,7 @@ namespace cod5::gs
                         {
                             f0 = std::min(f0, x.fog); f1 = std::max(f1, x.fog);
                         }
-                        std::printf("[cod5:draw]       %s/0x%x frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f\n", d.source == 0xffffffffu ? "dma" : cod5::vu1::programName(d.source), d.source & 0xffffu,
+                        std::printf("[cod5:draw]       %s/0x%x call %llu frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f\n", d.source == 0xffffffffu ? "dma" : cod5::vu1::programName(d.source), d.source & 0xffffu, (unsigned long long)d.call,
                                     (unsigned long long)d.frame, (unsigned long long)d.test, (unsigned long long)d.zbuf,
                                     d.material.fog, d.material.fogColour, f0, f1);
                     }
@@ -1055,6 +1067,12 @@ namespace cod5::gs
         // A GIF packet chain a VU1 program kicked (PATH1).
         void vu1Packet(const uint8_t *qwords, uint32_t count)
         {
+            // COD5_GS_CALL=<n>: the vertices and triangles of VU1 call n's packets (and whether their batch is skipped).
+            static const uint64_t debugCall = [] { const char *e = std::getenv("COD5_GS_CALL"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+            g_debugPacket = cod5::vu1::callNumber() == debugCall;
+            if (g_debugPacket)
+                std::printf("[cod5:gscall] packet of %u qwords, prim %03llx tex0 %016llx%s", count, (unsigned long long)g_gs.prim,
+                            (unsigned long long)g_gs.tex0[0], "\n");
             g_fromVu1 = true;
             gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, qwords + 16u * k, 16); }, count);
             g_fromVu1 = false;

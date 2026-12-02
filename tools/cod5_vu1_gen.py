@@ -367,6 +367,13 @@ def emit_program(name, mem, labels, lines):
     if uses_clip:
         lines += ["        uint32_t clipPipe[4] = {ctx->vu0_clip_flags, ctx->vu0_clip_flags, ctx->vu0_clip_flags, "
                   "ctx->vu0_clip_flags};"]
+    # The status flags as FSAND sees them: 4 cycles late, like the MAC flags. Asura's clipper sets the sign of Q with
+    # ADDq.w vf0 and computes -Q the pair after; its FSAND four pairs on reads Q's sign. Read at once it took -Q's,
+    # chose the wrong side of each edge and left sky faces as slivers of stale vertices.
+    reads_status = lambda q: any("ctx->vu0_status" in b and "iNext" in b for b in q.lbody)
+    uses_status = any(reads_status(q) for q in pairs.values())
+    if uses_status:
+        lines += ["        uint32_t statusPipe[4] = {ctx->vu0_status, ctx->vu0_status, ctx->vu0_status, ctx->vu0_status};"]
     lines += ["        switch (pc)", "        {"]
     for e in entries:
         if e in pairs:
@@ -383,6 +390,7 @@ def emit_program(name, mem, labels, lines):
         p = pairs[pc]
         lines.append(f"    L_{pc:x}:")
         lines.append("    {")
+        lines.append(f"        if (io.trace) vu1TracePair(io, ctx, 0x{pc:x}u, cycle, q);")
         if model_stalls:
             reads = vf_reads(p)
             if reads:
@@ -400,9 +408,14 @@ def emit_program(name, mem, labels, lines):
         clip_read = uses_clip and reads_clip(p)
         if clip_read:
             lines.append("        const uint32_t clipSeen = clipPipe[cycle & 3];")
+        status_read = uses_status and reads_status(p)
+        if status_read:
+            lines.append("        const uint32_t statusSeen = statusPipe[cycle & 3];")
         for b in p.lbody:
             if clip_read and "iNext" in b:
                 b = b.replace("ctx->vu0_clip_flags", "clipSeen")
+            if status_read and "iNext" in b:
+                b = b.replace("ctx->vu0_status", "statusSeen")
             lines.append("        " + b)
         if p.ubody:
             lines.append("        {")
@@ -429,6 +442,8 @@ def emit_program(name, mem, labels, lines):
             lines.append("        macPipe[cycle & 3] = ctx->vu0_mac;")
         if uses_clip:
             lines.append("        clipPipe[cycle & 3] = ctx->vu0_clip_flags;")
+        if uses_status:
+            lines.append("        statusPipe[cycle & 3] = ctx->vu0_status;")
         if model_stalls:
             for r in sorted(fmac_writes(p)):
                 lines.append(f"        ready[{r}] = cycle + 4;")

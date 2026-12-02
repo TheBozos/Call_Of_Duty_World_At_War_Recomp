@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <vector>
@@ -44,6 +45,17 @@ namespace cod5::vu1
         GifSink g_sink = nullptr;
         uint32_t g_source = 0xffffffffu; // the running program (index << 16 | entry), for the GS reader's trace
         uint64_t g_calls = 0, g_kicks = 0, g_unknown = 0;
+        double traceF(uint32_t bits)
+        {
+            float f;
+            std::memcpy(&f, &bits, 4);
+            return f;
+        }
+        uint64_t g_callNumber = 0; // never reset (COD5_VU1_TRACE_CALL, the draw dump)
+        // COD5_VU1_TRACE_CALL=<n>: call n (the draw dump prints each draw's) traced pair by pair, its VU memory dumped.
+        const uint64_t kTraceCall = [] { const char *e = std::getenv("COD5_VU1_TRACE_CALL"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
+        Vec g_traceVf[32];
+        uint32_t g_traceVi[16], g_traceClip = 0, g_traceMac = 0, g_traceQ = 0;
 
         uint64_t hashPairs(uint32_t pairs)
         {
@@ -123,6 +135,18 @@ namespace cod5::vu1
                 if ((tag[0] >> 15) & 1) // EOP
                     break;
             }
+            if (g_callNumber >= kTraceCall && g_callNumber < kTraceCall + 12)
+            {
+                std::printf("[cod5:vu1k] call %llu send %03x: %zu qwords;", (unsigned long long)g_callNumber, qword & 0x3ffu,
+                            packet.size() / 16);
+                for (size_t k = 0; k < packet.size() / 16 && k < 12; ++k)
+                {
+                    uint32_t w[4];
+                    std::memcpy(w, packet.data() + 16 * k, 16);
+                    std::printf(" [%x %x %x %x]", w[0], w[1], w[2], w[3]);
+                }
+                std::printf("%c", 10);
+            }
             g_sink(packet.data(), static_cast<uint32_t>(packet.size() / 16));
         }
 
@@ -134,6 +158,9 @@ namespace cod5::vu1
         void kick(Vu1Io &io, uint32_t qword)
         {
             ++g_kicks;
+            if (g_callNumber >= kTraceCall && g_callNumber < kTraceCall + 12)
+                std::printf("[cod5:vu1k] call %llu XGKICK %03x (pending %s %03x)%c", (unsigned long long)g_callNumber, qword,
+                            g_kickPending ? "yes" : "no", g_kickQword, 10);
             if (g_kickPending)
                 sendPacket(io, g_kickQword);
             g_kickPending = true;
@@ -150,6 +177,7 @@ namespace cod5::vu1
         void start(bool call, uint32_t imm)
         {
             ++g_calls;
+            ++g_callNumber;
             g_vu.top = g_vu.tops;
             g_vu.itop = g_vu.itops;
             g_vu.dbf ^= 1u;
@@ -167,6 +195,26 @@ namespace cod5::vu1
             io.top = g_vu.top;
             io.itop = g_vu.itop;
             io.kick = kick;
+            if (g_callNumber == kTraceCall)
+            {
+                io.trace = true;
+                std::memcpy(g_traceVf, g_ctx.vu0_vf, sizeof g_traceVf);
+                for (int k = 0; k < 16; ++k)
+                    g_traceVi[k] = g_ctx.vi[k];
+                std::printf("[cod5:vu1t] call %llu: %s from 0x%x top %x itop %x\n", (unsigned long long)g_callNumber, p->name,
+                            call ? (imm * 8u) & 0x3fffu : g_vu.pc, io.top, io.itop);
+                for (int k = 0; k < 32; ++k)
+                    std::printf("[cod5:vu1t] vf%02d %08x %08x %08x %08x  %g %g %g %g\n", k, g_traceVf[k].u[0], g_traceVf[k].u[1],
+                                g_traceVf[k].u[2], g_traceVf[k].u[3], traceF(g_traceVf[k].u[0]), traceF(g_traceVf[k].u[1]), traceF(g_traceVf[k].u[2]),
+                                traceF(g_traceVf[k].u[3]));
+                for (int k = 0; k < 16; ++k)
+                    std::printf("[cod5:vu1t] vi%02d %04x\n", k, g_traceVi[k] & 0xffffu);
+                if (FILE *f = std::fopen("cod5_vu1_trace_mem.bin", "wb"))
+                {
+                    std::fwrite(g_vu.mem.data(), 1, g_vu.mem.size(), f);
+                    std::fclose(f);
+                }
+            }
             const uint32_t from = call ? (imm * 8u) & 0x3fffu : g_vu.pc;
             g_vu.pc = p->run(&g_ctx, io, from);
             kickEnd(io);
@@ -310,6 +358,41 @@ namespace cod5::vu1
 
     void setGifSink(GifSink sink) { g_sink = sink; }
     uint32_t source() { return g_source; }
+    uint64_t callNumber() { return g_callNumber; }
+    void vu1TracePair(Vu1Io &, R5900Context *ctx, uint32_t pc, uint32_t cycle, uint32_t q)
+    {
+        std::printf("[cod5:vu1t] %04x c%u", pc, cycle);
+        for (int k = 0; k < 32; ++k)
+            if (std::memcmp(&g_traceVf[k], &ctx->vu0_vf[k], sizeof(Vec)) != 0)
+            {
+                g_traceVf[k] = ctx->vu0_vf[k];
+                std::printf(" vf%d=%g,%g,%g,%g", k, traceF(ctx->vu0_vf[k].u[0]), traceF(ctx->vu0_vf[k].u[1]), traceF(ctx->vu0_vf[k].u[2]), traceF(ctx->vu0_vf[k].u[3]));
+            }
+        for (int k = 0; k < 16; ++k)
+            if (g_traceVi[k] != ctx->vi[k])
+            {
+                g_traceVi[k] = ctx->vi[k];
+                std::printf(" vi%d=%x", k, ctx->vi[k] & 0xffffu);
+            }
+        if (q != g_traceQ)
+        {
+            g_traceQ = q;
+            float f;
+            std::memcpy(&f, &q, 4);
+            std::printf(" Q=%g", f);
+        }
+        if (ctx->vu0_clip_flags != g_traceClip)
+        {
+            g_traceClip = ctx->vu0_clip_flags;
+            std::printf(" clip=%06x", g_traceClip);
+        }
+        if (ctx->vu0_mac != g_traceMac)
+        {
+            g_traceMac = ctx->vu0_mac;
+            std::printf(" mac=%04x", g_traceMac);
+        }
+        std::printf("\n");
+    }
     const char *programName(uint32_t source)
     {
         const uint32_t index = source >> 16;
