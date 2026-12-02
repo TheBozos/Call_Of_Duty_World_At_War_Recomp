@@ -120,6 +120,11 @@ namespace cod5
         sound = std::make_unique<bozo::native::irx::CompiledLibraries>(libraries, kCod5AudioHeapStart);
         g_libraries = &libraries;
         addCod5AudioImages(*sound);
+        // STREAM.IRX reads the .MIC streams and level data itself through cdvdman (read, sync, error, callback...): the
+        // native disc file backend reads the disc image for it.
+        sound->useNativeDiscFiles();
+        // The IOP's clock moves with its timers and the EE, not with the modules' instruction counts (as BoFDQ's).
+        sound->useWorkFreeClock();
         libraries.audioProvider = [](uint64_t cycle) { return sound->advanceTo(cycle); };
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)
         {
