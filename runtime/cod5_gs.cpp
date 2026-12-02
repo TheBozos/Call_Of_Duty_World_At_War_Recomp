@@ -247,6 +247,7 @@ namespace cod5::gs
         // COD5_BIG_TRIANGLES=1: per frame, the triangles wider or taller than the screen by the source that made them
         // (a VU1 program and entry, or 0xffffffff for the DMA chains), printed at COD5_DRAW_AT.
         bool g_fromVu1 = false;
+        bool g_bigShow = false; // the frame being built is COD5_DRAW_AT's (set at publish)
         std::map<uint32_t, std::pair<uint64_t, uint64_t>> g_bigBySource; // source -> (big, all)
         void triangle(const GsVertex &a, const GsVertex &b, const GsVertex &c)
         {
@@ -261,7 +262,7 @@ namespace cod5::gs
                 {
                     ++e.first;
                     static int shown = 0;
-                    if (shown < 24 && static_cast<long long>(g_frames) >= (std::getenv("COD5_DRAW_AT") ? std::atoll(std::getenv("COD5_DRAW_AT")) : 0))
+                    if (shown < 24 && g_bigShow)
                     {
                         ++shown;
                         std::printf("[cod5:big] prim %03llx:", (unsigned long long)g_gs.prim);
@@ -741,6 +742,7 @@ namespace cod5::gs
             g_tagKinds[0] = g_tagKinds[1] = g_tagKinds[2] = g_tagKinds[3] = 0;
             g_pending.clear();
             g_bigBySource.clear();
+            g_bigShow = static_cast<long long>(g_frames + 1) == drawAt;
             g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
             ++g_frames;
             r.beginFrame(s);
