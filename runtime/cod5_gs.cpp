@@ -747,7 +747,8 @@ namespace cod5::gs
                 int n = 0;
                 for (const PendingDraw &d : g_pending)
                 {
-                    if (n++ >= 80)
+                    static const int most = std::getenv("COD5_DRAW_MAX") ? std::atoi(std::getenv("COD5_DRAW_MAX")) : 80;
+                    if (n++ >= most)
                         break;
                     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
                     for (const auto &v : d.vertices)
