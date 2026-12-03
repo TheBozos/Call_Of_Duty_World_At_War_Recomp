@@ -36,19 +36,36 @@ namespace cod5::vu1
     void vu1TracePair(Vu1Io &io, R5900Context *ctx, uint32_t pc, uint32_t cycle, uint32_t q);
 
     inline uint8_t *quad(Vu1Io &io, uint32_t index) { return io.mem + ((index & 0x3FFu) << 4); }
+    // The fields of `dest` (x is bit 3) as a lane mask.
+    inline __m128i fieldMask(uint32_t dest)
+    {
+        return _mm_set_epi32(dest & 1 ? -1 : 0, dest & 2 ? -1 : 0, dest & 4 ? -1 : 0, dest & 8 ? -1 : 0);
+    }
+    // `to` with the fields of `dest` taken from `from`, as one 128-bit value: written a field at a time, the register
+    // or the quadword was read whole right after (the next FMAC operation, the GS packet), a store-forwarding stall.
+    inline __m128i fieldBlend(__m128i to, __m128i from, uint32_t dest)
+    {
+        if (dest == 15)
+            return from;
+        const __m128i on = fieldMask(dest);
+        return _mm_or_si128(_mm_and_si128(on, from), _mm_andnot_si128(on, to));
+    }
     inline void vu1Lq(Vu1Io &io, Vec &d, uint32_t index, uint32_t dest)
     {
-        const uint8_t *s = quad(io, index);
-        for (int k = 0; k < 4; ++k)
-            if (bozo::vu0::fieldOn(dest, k))
-                std::memcpy(&d.u[k], s + 4 * k, 4);
+        const __m128i s = _mm_loadu_si128(reinterpret_cast<const __m128i *>(quad(io, index)));
+        __m128i *to = reinterpret_cast<__m128i *>(d.u);
+        _mm_storeu_si128(to, fieldBlend(_mm_loadu_si128(to), s, dest));
     }
     inline void vu1Sq(Vu1Io &io, const Vec &v, uint32_t index, uint32_t dest)
     {
-        uint8_t *d = quad(io, index);
-        for (int k = 0; k < 4; ++k)
-            if (bozo::vu0::fieldOn(dest, k))
-                std::memcpy(d + 4 * k, &v.u[k], 4);
+        __m128i *to = reinterpret_cast<__m128i *>(quad(io, index));
+        _mm_storeu_si128(to, fieldBlend(_mm_loadu_si128(to), _mm_loadu_si128(reinterpret_cast<const __m128i *>(v.u)), dest));
+    }
+    // MOVE (bozo::vu0::move copies a field at a time).
+    inline void fastMove(Vec &d, const Vec &s, uint32_t dest)
+    {
+        __m128i *to = reinterpret_cast<__m128i *>(d.u);
+        _mm_storeu_si128(to, fieldBlend(_mm_loadu_si128(to), _mm_loadu_si128(reinterpret_cast<const __m128i *>(s.u)), dest));
     }
     inline uint32_t vu1Ilw(Vu1Io &io, uint32_t index, uint32_t dest)
     {

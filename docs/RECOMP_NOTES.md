@@ -317,6 +317,8 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
   `bc` / `broadcast` build a Vec in memory a 64-bit half at a time and the SSE operation reads it whole, a
   store-forwarding stall at nearly every FMAC operation; the fast operations now take the broadcast as a shuffle.
   3% to 4% less time, side by side with the build before.
+- **LQ, SQ and MOVE whole** (runtime/cod5_vu1.h `fieldBlend`): written a field at a time, the register (or VU memory)
+  was read whole just after, the same stall; now one 128-bit blend. 7% to 11% less wall time side by side.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
   frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
   through the programs' own writes too, not only UNPACK's).

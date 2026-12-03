@@ -518,6 +518,7 @@ def emit_program(name, mem, labels, lines, full=None):
                 b = b.replace("ctx->vu0_clip_flags", "clipSeen")
             if status_read and "iNext" in b:
                 b = b.replace("ctx->vu0_status", "statusSeen")
+            b = b.replace("; move(l, ", "; fastMove(l, ")  # (cod5_vu1.h: one 128-bit blend)
             lines.append("        " + b)
         if p.ubody:
             lines.append("        {")
