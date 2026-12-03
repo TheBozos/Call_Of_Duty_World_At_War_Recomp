@@ -168,7 +168,7 @@ namespace cod5::gs
         // Asura's two display buffers: it draws a frame into FBP 0, the next into FBP 0x70 (512 x 448 x 32 bits = 0x70
         // pages further) and flips between them. Both are the renderer's frame; a texture at either address is the frame.
         bool displayBuffer(uint32_t fbp) { return fbp == 0u || fbp == 0x70u; }
-        bool glowChain(uint32_t fbp) { return fbp >= 0x150u && fbp < 0x1a0u; }
+        bool glowChain(uint32_t fbp) { static const bool keep = std::getenv("COD5_GLOW_KEEP") != nullptr; return !keep && fbp >= 0x150u && fbp < 0x1a0u; }
         Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
         {
             auto found = g_targets.find(fbp);

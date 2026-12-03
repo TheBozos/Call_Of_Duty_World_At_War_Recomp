@@ -209,6 +209,15 @@ Found and fixed on the way:
   read in that range dropped the sky (the blue sky at block 0x3000), grass and more: only 32/24/16-bit reads there
   are the glow's. Found with `COD5_VU1_TRACE_CALL=<n>` (a VU1 call traced pair by pair, its kicks and packets) and
   `COD5_GS_CALL=<n>` (that call's vertices, triangles and skipped batches); the draw dump gives each draw's call.
+- **The glow chain is a GS memory trick, so it is left out**: with `COD5_GLOW_KEEP=1` (its draws kept, for the dump)
+  the chain at the frame's end:
+  - draws FBP 0x150 at widths 8, 4 and 2, as 32- and 16-bit (a 16-bit copy 896 lines tall: the same memory
+    reinterpreted);
+  - copies the frame (TBP 0xe00) into FBP 0x188, then reads FBP 0x150 as PSMT8H (one channel as palette indices: the
+    threshold);
+  - adds the result (TBP 0x2d80, 256 x 256) over the whole frame with a fixed factor (blend 0,2,2,1).
+  Doing this faithfully needs targets that follow GS memory's layout (page and block swizzles, formats); an
+  approximation would be a native bloom.
 
 State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine). The opening cutscene (a daytime
 training camp: soldiers, a jeep, buildings, trees, grass, sky, shadows) and the first in-game views draw whole; the
