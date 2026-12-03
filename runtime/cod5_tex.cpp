@@ -16,6 +16,7 @@
 #include "bozo/state.h"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -242,22 +243,212 @@ namespace cod5::tex
 
         // An image transfer's pixels (rows of w, packed as the transfer sends them: 4-bit pixels low nibble first, 24-bit
         // ones three bytes) written at (x, y) of the buffer at dbp, dbw wide.
+        // The pixel loop specialised per format (the per-pixel format switch and the i % w division cost most of an
+        // upload): Put(x, y, i) writes pixel i of the transfer at (x, y).
+        template <class Put> void eachPixel(const Params &p, uint64_t pixels, Put put)
+        {
+            if (!p.w)
+                return;
+            uint64_t i = 0;
+            for (uint32_t y = p.y; i < pixels; ++y)
+                for (uint32_t x = p.x, e = p.x + p.w; x < e && i < pixels; ++x, ++i)
+                    put(x, y, i);
+        }
+
+        // The uploads already made: the game streams its textures, sending the same images to the same blocks many times
+        // a frame. An upload whose bytes, place and format match one made before is left out when none of the pages it
+        // wrote has changed since (its generation): the memory already holds it.
+        struct Uploaded
+        {
+            uint64_t generation = 0;
+            std::array<uint64_t, 8> pages{}; // the 8 KB pages it covers
+        };
+        std::unordered_map<uint64_t, Uploaded> g_uploaded;
+
         void writeImage(const Params &p, const uint8_t *src, uint64_t bytes)
         {
             const uint32_t bpp = bitsPerPixel(p.psm), bw = std::max<uint32_t>(1u, p.dbw);
             const uint64_t pixels = std::min<uint64_t>(static_cast<uint64_t>(p.w) * p.h, bytes * 8 / bpp);
-            for (uint64_t i = 0; i < pixels; ++i)
+            const uint32_t bp = p.dbp;
+            auto word = [src](uint64_t i) { uint32_t v; std::memcpy(&v, src + i * 4, 4); return v; };
+            uint32_t base = 0; // the address of the pixel's block row (a block's columns: the tables), once per block
+            const bool remembered = p.psm == 0x00 || p.psm == 0x30 || p.psm == 0x13 || p.psm == 0x14 || p.psm == 0x02 ||
+                                    p.psm == 0x0a || p.psm == 0x32 || p.psm == 0x3a;
+            uint64_t key = 0;
+            bool skip = false;
+            Uploaded made;
+            if (remembered)
             {
-                uint32_t v;
-                switch (bpp)
+                const uint64_t place[4] = {p.dbp | uint64_t(p.dbw) << 16 | uint64_t(p.psm) << 24, p.x | uint64_t(p.y) << 16,
+                                           p.w | uint64_t(p.h) << 16, pixels};
+                key = bozo::hash::xxh64(src, (pixels * bpp + 7) / 8, bozo::hash::xxh64(place, sizeof place, 0x636f6435u));
+                const auto known = g_uploaded.find(key);
+                if (known != g_uploaded.end())
                 {
-                case 4: v = (src[i / 2] >> ((i & 1) * 4)) & 15u; break;
-                case 8: v = src[i]; break;
-                case 16: { uint16_t h; std::memcpy(&h, src + i * 2, 2); v = h; break; }
-                case 24: v = src[i * 3] | src[i * 3 + 1] << 8 | src[i * 3 + 2] << 16; break;
-                default: std::memcpy(&v, src + i * 4, 4); break;
+                    bool same = true;
+                    for (size_t w = 0; w < 8 && same; ++w)
+                        for (uint64_t bits = known->second.pages[w]; bits && same; bits &= bits - 1)
+                            same = g_pageGeneration[w * 64 + static_cast<size_t>(std::countr_zero(bits))] <= known->second.generation;
+                    skip = same;
                 }
-                writePixel(p.psm, p.dbp, bw, p.x + static_cast<uint32_t>(i % p.w), p.y + static_cast<uint32_t>(i / p.w), v);
+                made.generation = g_generation;
+            }
+            auto page = [&made](uint32_t index) { made.pages[(index >> 6) & 7u] |= 1ull << (index & 63u); };
+            // Whole blocks (the transfer's corner and size on the format's block grid): each 256-byte block built apart, by
+            // the column table, then compared and copied whole.
+            uint32_t blockW = 0, blockH = 0;
+            switch (p.psm)
+            {
+            case 0x00: case 0x30: blockW = 8; blockH = 8; break;
+            case 0x02: case 0x0a: case 0x32: case 0x3a: blockW = 16; blockH = 8; break;
+            case 0x13: blockW = 16; blockH = 16; break;
+            case 0x14: blockW = 32; blockH = 16; break;
+            default: break;
+            }
+            const bool whole = !skip && blockW && p.x % blockW == 0 && p.y % blockH == 0 && p.w % blockW == 0 &&
+                               p.h % blockH == 0 && pixels == static_cast<uint64_t>(p.w) * p.h;
+            if (whole)
+            {
+                alignas(16) uint8_t block[256];
+                uint8_t *mem = memBytes();
+                const bool s16 = p.psm == 0x0a || p.psm == 0x3a;
+                for (uint32_t by = 0; by < p.h; by += blockH)
+                    for (uint32_t bx = 0; bx < p.w; bx += blockW)
+                    {
+                        const uint32_t x0 = p.x + bx, y0 = p.y + by;
+                        uint32_t at;
+                        const uint64_t row0 = static_cast<uint64_t>(by) * p.w + bx;
+                        switch (blockW * 100 + blockH)
+                        {
+                        case 808:
+                            at = (addr32(bp, bw, x0, y0) * 4u) & ~255u;
+                            for (uint32_t r = 0; r < 8; ++r)
+                                for (uint32_t c = 0; c < 8; ++c)
+                                    std::memcpy(block + kColumn32[r][c] * 4u, src + (row0 + uint64_t(r) * p.w + c) * 4, 4);
+                            break;
+                        case 1608:
+                            at = (addr16(bp, bw, x0, y0, s16) * 2u) & ~255u;
+                            for (uint32_t r = 0; r < 8; ++r)
+                                for (uint32_t c = 0; c < 16; ++c)
+                                    std::memcpy(block + kColumn16[r][c] * 2u, src + (row0 + uint64_t(r) * p.w + c) * 2, 2);
+                            break;
+                        case 1616:
+                            at = addr8(bp, bw, x0, y0) & ~255u;
+                            for (uint32_t r = 0; r < 16; ++r)
+                            {
+                                const uint8_t *line = src + row0 + uint64_t(r) * p.w;
+                                for (uint32_t c = 0; c < 16; ++c)
+                                    block[kColumn8[r][c]] = line[c];
+                            }
+                            break;
+                        default:
+                            at = (addr4(bp, bw, x0, y0) / 2u) & ~255u;
+                            std::memset(block, 0, sizeof block);
+                            for (uint32_t r = 0; r < 16; ++r)
+                            {
+                                const uint8_t *line = src + (row0 + uint64_t(r) * p.w) / 2; // w and bx even: whole bytes
+                                for (uint32_t c = 0; c < 32; c += 2)
+                                {
+                                    const uint8_t two = line[c / 2];
+                                    const uint16_t n0 = kColumn4[r][c], n1 = kColumn4[r][c + 1];
+                                    block[n0 >> 1] |= static_cast<uint8_t>((two & 15u) << ((n0 & 1u) * 4));
+                                    block[n1 >> 1] |= static_cast<uint8_t>((two >> 4) << ((n1 & 1u) * 4));
+                                }
+                            }
+                            break;
+                        }
+                        at &= 0x3fffffu;
+                        page(at >> 13);
+                        if (std::memcmp(mem + at, block, 256) != 0)
+                        {
+                            std::memcpy(mem + at, block, 256);
+                            touch(at / 4u);
+                        }
+                    }
+            }
+            switch (skip || whole ? 0xffu : p.psm)
+            {
+            case 0xffu: break;
+            case 0x00: case 0x30:
+                eachPixel(p, pixels, [&](uint32_t x, uint32_t y, uint64_t i) {
+                    if ((x & 7u) == 0 || x == p.x) base = addr32(bp, bw, x & ~7u, y) - kColumn32[y & 7][0], page(base >> 11);
+                    const uint32_t a = base + kColumn32[y & 7][x & 7], v = word(i);
+                    if (g_mem[a] != v) { g_mem[a] = v; touch(a); }
+                });
+                break;
+            case 0x13:
+                eachPixel(p, pixels, [&](uint32_t x, uint32_t y, uint64_t i) {
+                    if ((x & 15u) == 0 || x == p.x) base = addr8(bp, bw, x & ~15u, y) - kColumn8[y & 15][0], page(base >> 13);
+                    const uint32_t a = base + kColumn8[y & 15][x & 15];
+                    if (memBytes()[a] != src[i]) { memBytes()[a] = src[i]; touch(a >> 2); }
+                });
+                break;
+            case 0x14:
+                eachPixel(p, pixels, [&](uint32_t x, uint32_t y, uint64_t i) {
+                    if ((x & 31u) == 0 || x == p.x) base = addr4(bp, bw, x & ~31u, y) - kColumn4[y & 15][0], page(base >> 14);
+                    const uint32_t a = base + kColumn4[y & 15][x & 31], v = (src[i / 2] >> ((i & 1) * 4)) & 15u;
+                    uint8_t &b = memBytes()[a >> 1];
+                    const uint8_t n = (a & 1) ? static_cast<uint8_t>((b & 0x0fu) | (v << 4)) : static_cast<uint8_t>((b & 0xf0u) | v);
+                    if (b != n) { b = n; touch(a >> 3); }
+                });
+                break;
+            case 0x02: case 0x0a: case 0x32: case 0x3a:
+            {
+                const bool s = p.psm == 0x0a || p.psm == 0x3a;
+                eachPixel(p, pixels, [&](uint32_t x, uint32_t y, uint64_t i) {
+                    if ((x & 15u) == 0 || x == p.x) base = addr16(bp, bw, x & ~15u, y, s) - kColumn16[y & 7][0], page(base >> 12);
+                    const uint32_t a = base + kColumn16[y & 7][x & 15];
+                    uint16_t h; std::memcpy(&h, src + i * 2, 2);
+                    if (mem16()[a] != h) { mem16()[a] = h; touch(a >> 1); }
+                });
+                break;
+            }
+            default:
+                eachPixel(p, pixels, [&](uint32_t x, uint32_t y, uint64_t i) {
+                    uint32_t v;
+                    switch (bpp)
+                    {
+                    case 4: v = (src[i / 2] >> ((i & 1) * 4)) & 15u; break;
+                    case 8: v = src[i]; break;
+                    case 16: { uint16_t h; std::memcpy(&h, src + i * 2, 2); v = h; break; }
+                    case 24: v = src[i * 3] | src[i * 3 + 1] << 8 | src[i * 3 + 2] << 16; break;
+                    default: v = word(i); break;
+                    }
+                    writePixel(p.psm, bp, bw, x, y, v);
+                });
+                break;
+            }
+            if (remembered && !skip)
+            {
+                if (g_uploaded.size() >= 8192)
+                    g_uploaded.clear();
+                g_uploaded[key] = made;
+            }
+            // COD5_TEX_CHECK=1: every uploaded pixel read back by the per-pixel addressing (the block paths' check).
+            static const bool check = std::getenv("COD5_TEX_CHECK") != nullptr;
+            if (check && bpp != 24)
+            {
+                static uint64_t checked = 0, bad = 0;
+                uint64_t i = 0;
+                for (uint32_t y = p.y; i < pixels; ++y)
+                    for (uint32_t x = p.x; x < p.x + p.w && i < pixels; ++x, ++i)
+                    {
+                        uint32_t v;
+                        switch (bpp)
+                        {
+                        case 4: v = (src[i / 2] >> ((i & 1) * 4)) & 15u; break;
+                        case 8: v = src[i]; break;
+                        case 16: { uint16_t h; std::memcpy(&h, src + i * 2, 2); v = h; break; }
+                        default: v = word(i); break;
+                        }
+                        const uint32_t r = readPixel(p.psm, bp, bw, x, y);
+                        const uint32_t m = p.psm == 0x01 || p.psm == 0x31 ? 0xffffffu : 0xffffffffu;
+                        if (((r ^ v) & m) != 0 && bad++ < 10)
+                            std::printf("[cod5:tex] CHECK psm %#x (%u,%u) %x != %x\n", p.psm, x, y, r, v);
+                        ++checked;
+                    }
+                if ((checked & ~0xfffffull) != ((checked - pixels) & ~0xfffffull))
+                    std::printf("[cod5:tex] CHECK %llu pixels, %llu wrong\n", (unsigned long long)checked, (unsigned long long)bad);
             }
             ++g_generation;
             if (trace())
@@ -511,18 +702,26 @@ namespace cod5::tex
         t->asset = true;
         const uint32_t bw = std::max(tbw, 1u);
         uint32_t *out = t->rgba.data();
-        for (uint32_t y = 0; y < th; ++y)
-            for (uint32_t x = 0; x < tw; ++x)
-            {
-                const uint32_t v = readPixel(psm, tbp, bw, x, y);
-                switch (psm)
-                {
-                case 0x00: case 0x30: *out++ = v; break;
-                case 0x01: case 0x31: *out++ = colour24(v); break;
-                case 0x02: case 0x0a: case 0x32: case 0x3a: *out++ = colour16(v); break;
-                default: *out++ = pal[v & 0xffu]; break;
-                }
-            }
+        auto each = [&](auto texel) {
+            for (uint32_t y = 0; y < th; ++y)
+                for (uint32_t x = 0; x < tw; ++x)
+                    *out++ = texel(x, y);
+        };
+        switch (psm)
+        {
+        case 0x00: case 0x30: each([&](uint32_t x, uint32_t y) { return g_mem[addr32(tbp, bw, x, y)]; }); break;
+        case 0x01: case 0x31: each([&](uint32_t x, uint32_t y) { return colour24(g_mem[addr32(tbp, bw, x, y)]); }); break;
+        case 0x02: case 0x32: each([&](uint32_t x, uint32_t y) { return colour16(mem16()[addr16(tbp, bw, x, y, false)]); }); break;
+        case 0x0a: case 0x3a: each([&](uint32_t x, uint32_t y) { return colour16(mem16()[addr16(tbp, bw, x, y, true)]); }); break;
+        case 0x13: each([&](uint32_t x, uint32_t y) { return pal[memBytes()[addr8(tbp, bw, x, y)]]; }); break;
+        case 0x14:
+            each([&](uint32_t x, uint32_t y) {
+                const uint32_t a = addr4(tbp, bw, x, y);
+                return pal[(memBytes()[a >> 1] >> ((a & 1) * 4)) & 15u];
+            });
+            break;
+        default: each([&](uint32_t x, uint32_t y) { return pal[readPixel(psm, tbp, bw, x, y) & 0xffu]; }); break;
+        }
         static uint64_t version = 0;
         t->version = ++version;
         cached.texture = t;
@@ -746,6 +945,7 @@ namespace cod5::tex
         if (a.loading())
         {
             g_cache.clear(); // decoded from the store it had
+            g_uploaded.clear();
             g_byContent.clear();
             for (ClutSlot &slot : g_clut)
                 slot = ClutSlot{}; // (the next loads fill it again)

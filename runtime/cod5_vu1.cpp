@@ -5,6 +5,7 @@
 // program in micro memory is recognised by its words' hash and its translation (tools/cod5_vu1_gen.py) run, and each
 // GIF packet it kicks (XGKICK) goes to the GS reader as PATH1.
 #include "cod5_vu1.h"
+#include "bozo/hash.h"
 
 #include <algorithm>
 #include <array>
@@ -146,6 +147,16 @@ namespace cod5::vu1
                     std::printf(" [%x %x %x %x]", w[0], w[1], w[2], w[3]);
                 }
                 std::printf("%c", 10);
+            }
+            // COD5_VU1_HASH=1: a running hash of every packet the programs send, every 65536 packets (two builds' VU1
+            // translations compared on the same run).
+            static const bool hashing = std::getenv("COD5_VU1_HASH") != nullptr;
+            if (hashing)
+            {
+                static uint64_t h = 0, n = 0;
+                h = bozo::hash::xxh64(packet.data(), packet.size(), h);
+                if ((++n & 0xffffu) == 0)
+                    std::printf("[cod5:vu1] hash after %llu packets: %016llx%c", (unsigned long long)n, (unsigned long long)h, 10);
             }
             g_sink(packet.data(), static_cast<uint32_t>(packet.size() / 16));
         }

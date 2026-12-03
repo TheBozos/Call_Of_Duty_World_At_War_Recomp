@@ -82,7 +82,8 @@ The DLL is never loaded (0x245590 answers 0), and `Play` is replaced by a native
   - The window adds the mouse's motion there at each frame end: an SDL event watch, counting only while the window
     holds the mouse. 0.0022 rad a count, times `input.ini`'s sensitivity; invert_y flips it. `COD5_MOUSE_AIM=0`
     turns it off.
-  - To check by hand: the pause menu and cutscenes (the angles are written whatever the game is doing).
+  - Off while the word at 0x4d8f38 is non-zero: 1 during the opening cutscene and while paused, 0 in play (0x4812ac
+    is the pause alone). Motion in those moments is dropped, so the view does not jump when play resumes.
 
 ## USB: LGKBM.IRX is not used
 
@@ -256,6 +257,22 @@ State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine)
 training camp: soldiers, a jeep, buildings, trees, grass, sky, shadows) and the first in-game views draw whole; the
 view turns with the right stick (pad script `RRIGHT`, `RUP`...). Still missing: the glow chain (FBP 0x150..0x19f,
 left out); the sky box's edges may show.
+
+## Speed
+
+Level 1's farm, from `level1.state` to frame 13500 (`--hidden`, the same pad script, one run at a time): 18.6 game
+frames/s before, 21.7 after the two changes below. The game thread is the limit (busy ~98% of the time).
+- **Texture uploads** (were ~19% of the game thread): the game streams its textures, sending ~40 256x256 4-bit images
+  a frame into the same blocks. Uploads on the format's block grid are now built a 256-byte block at a time through
+  the column tables, compared and copied whole; the others compute each block's address once per block row. An
+  upload whose bytes and place match one made before, with none of its pages changed since, is left out.
+  `COD5_TEX_CHECK=1` reads every uploaded pixel back through the per-pixel addressing (0 wrong over 4 billion).
+- **VU1 flags** (tools/cod5_vu1_gen.py, `flag_needs`): the flag pipes (MAC, status, clip) are written only in the
+  12 pairs before one of their readers along the program's paths, and a fast operation sets the flags only where a
+  kept pipe write or a stop can see them. The hot programs went from three pipe writes a pair to about one in four,
+  and 840 flag settings to 217. `COD5_VU1_HASH=1` prints a running hash of every packet VU1 sends: the same,
+  packet for packet, as before the change over 13500 frames of `--headless` (deterministic).
+- Left: the VU1 programs themselves (~33%), the dispatcher and kernel (~15%), texture decode (~6%).
 
 ## Stages
 

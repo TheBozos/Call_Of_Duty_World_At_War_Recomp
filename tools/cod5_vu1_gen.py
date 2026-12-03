@@ -311,6 +311,66 @@ def fmac_writes(p):
     return out
 
 
+def flag_needs(pairs, finals, readers, kill, direct, window=12):
+    """Where the flags must be kept, as (pipe writes per kind, fast-path flag settings).
+
+    A reader (FMAND / FMEQ / FMOR, FSAND, FCAND / FCEQ / FCOR / FCGET) takes its pipe's slot of 4 cycles back, written
+    by one of the few pairs before it: a kind's pipe is written only in the pairs up to `window` steps before one of its
+    readers along the program's paths (branches after their delay slot, a JR to any subroutine return). The flags a
+    pipe write copies (ctx's MAC and status, which each fast FMAC operation sets) are then live back to the last
+    operation that set them: those operations keep their fastFlags, the others drop it. Wherever a program can stop
+    (its end, a fault, a run-away guard) the flags are live: the next program, or the EE, may read them."""
+    returns = {pc + 16 for pc, p in pairs.items() if getattr(p, "returns", False)}
+    succ = {}
+    for pc in pairs:
+        out = set()
+        prev = pairs.get(pc - 8)
+        if pc in finals:
+            out.add(None)
+        if prev is not None and prev.branch:
+            cond, target = prev.branch
+            if isinstance(target, str):
+                out |= {r for r in returns if r in pairs}
+                out.add(None)
+            else:
+                out.add(target if target in pairs else None)
+                if target <= pc:
+                    out.add(None)
+            if cond != "true":
+                out.add(pc + 8 if pc + 8 in pairs else None)
+        elif pc not in finals:
+            out.add(pc + 8 if pc + 8 in pairs else None)
+        succ[pc] = out
+    pred = {pc: set() for pc in pairs}
+    for pc, out in succ.items():
+        for t in out:
+            if t is not None:
+                pred[t].add(pc)
+    pipes = {}
+    for kind, reads in readers.items():
+        need, edge = set(), set(reads)
+        need |= edge
+        for _ in range(window):
+            edge = {q for r in edge for q in pred[r]} - need
+            need |= edge
+        pipes[kind] = need
+    uses = set().union(*pipes.values()) if pipes else set()
+    live_in = {pc: True for pc in pairs}  # (from all live down to the fixed point: never less than needed)
+    while True:
+        changed = False
+        for pc in sorted(pairs, reverse=True):
+            out = any(t is None or live_in[t] for t in succ[pc])
+            after = pc in uses or out
+            now = pc in direct or (after and pc not in kill)
+            if now != live_in[pc]:
+                live_in[pc] = now
+                changed = True
+        if not changed:
+            break
+    flags = {pc for pc in kill if pc in uses or any(t is None or live_in[t] for t in succ[pc])}
+    return pipes, flags
+
+
 def emit_program(name, mem, labels, lines):
     """One program as straight-line C++: a label per pair, jumps only at branches (after their delay slot), Q's and P's
     latencies checked where they are read. Programs that never read the MAC flags use the flag-free arithmetic
@@ -374,6 +434,21 @@ def emit_program(name, mem, labels, lines):
     uses_status = any(reads_status(q) for q in pairs.values())
     if uses_status:
         lines += ["        uint32_t statusPipe[4] = {ctx->vu0_status, ctx->vu0_status, ctx->vu0_status, ctx->vu0_status};"]
+    # Where the flag pipes are written and the fast operations set the flags (flag_needs).
+    readers = {}
+    if uses_mac:
+        readers["mac"] = {pc for pc, q in pairs.items() if q.reads_mac}
+    if uses_clip:
+        readers["clip"] = {pc for pc, q in pairs.items() if reads_clip(q)}
+    if uses_status:
+        readers["status"] = {pc for pc, q in pairs.items() if reads_status(q)}
+    kill = {pc for pc, q in pairs.items() if any(sign_op.search(convert.sub(lambda m: f"fast_{m.group(1)}(",
+                                                                              fast.sub(lambda m: f"fast_{m.group(1)}(", b)))
+                                                 for b in q.ubody)}
+    direct = {pc for pc, q in pairs.items()
+              if any(("vu0_mac" in b or "vu0_status" in b) and not (uses_status and reads_status(q) and "iNext" in b)
+                     for b in q.lbody + q.ubody + q.commit)}
+    pipes, flag_sets = flag_needs(pairs, finals, readers, kill, direct)
     lines += ["        switch (pc)", "        {"]
     for e in entries:
         if e in pairs:
@@ -424,7 +499,7 @@ def emit_program(name, mem, labels, lines):
                     b = convert.sub(lambda m: f"fast_{m.group(1)}(", fast.sub(lambda m: f"fast_{m.group(1)}(", b))
                     if track_flags:
                         m = sign_op.search(b)
-                        if m:
+                        if m and pc in flag_sets:
                             b += f" fastFlags(ctx, {m.group(1)}, {m.group(2)});"
                 lines.append("            " + b)
             for c in p.commit:
@@ -438,11 +513,11 @@ def emit_program(name, mem, labels, lines):
             lines.append(f"        qPending = qNext; qWaiting = true; qReadyAt = cycle + {p.q_issue};")
         if getattr(p, "p_issue", None):
             lines.append(f"        pPending = pNext; pWaiting = true; pReadyAt = cycle + {p.p_issue};")
-        if uses_mac:
+        if uses_mac and pc in pipes["mac"]:
             lines.append("        macPipe[cycle & 3] = ctx->vu0_mac;")
-        if uses_clip:
+        if uses_clip and pc in pipes["clip"]:
             lines.append("        clipPipe[cycle & 3] = ctx->vu0_clip_flags;")
-        if uses_status:
+        if uses_status and pc in pipes["status"]:
             lines.append("        statusPipe[cycle & 3] = ctx->vu0_status;")
         if model_stalls:
             for r in sorted(fmac_writes(p)):
