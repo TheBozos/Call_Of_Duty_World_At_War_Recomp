@@ -21,10 +21,12 @@
 #include "bozo/ee/kernel.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace cod5
 {
@@ -51,6 +53,45 @@ namespace cod5
             bool known = false; // a frame ended since the run (or a state) began
             uint64_t frame = 0, stall = 0, field = 0;
         } g_host;
+
+        // Real time (a window): the timers' alarms and DelayThread's wake-ups wait for the host's clock as well as the EE's
+        // (libs/timer.cpp hostDue). A wait moved on at once ran the EE clock ahead of the host's: those threads then woke
+        // late, in a batch behind the frame (soldiers sped across the farm, the world warped while running). So there the
+        // EE clock is never moved past the host's: the wait sleeps until the host's clock has caught up with where it
+        // moves the EE's, as the console spends that time. The two clocks are tied once and kept so; when the host
+        // falls behind (a slow frame, a disc read), they are tied again where they are instead of the host catching up.
+        struct
+        {
+            bool tied = false;
+            uint64_t cycle = 0;
+            int64_t ns = 0;
+        } g_clocks;
+
+        int64_t hostNs()
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+        }
+
+        void holdToHost(uint64_t now, uint64_t until)
+        {
+            const int64_t wall = hostNs();
+            const auto at = [](uint64_t cycle)
+            {
+                return g_clocks.ns + static_cast<int64_t>(static_cast<double>(static_cast<int64_t>(cycle - g_clocks.cycle)) * 1e9 /
+                                                          static_cast<double>(bozo::port::kEeClockHz));
+            };
+            if (!g_clocks.tied || now < g_clocks.cycle || wall - at(now) > 100'000'000 || at(now) - wall > 250'000'000)
+                g_clocks = {true, now, wall};
+            const int64_t due = at(until);
+            for (int64_t left = due - hostNs(); left > 0; left = due - hostNs())
+            {
+                if (left > 2'000'000)
+                    std::this_thread::sleep_for(std::chrono::nanoseconds(left - 1'500'000));
+                else
+                    std::this_thread::yield();
+            }
+        }
 
         struct
         {
@@ -150,6 +191,9 @@ namespace cod5
                 ++g_stats.none;
                 return;
             }
+            static const bool realTime = bozo::port::realTime(rt);
+            if (realTime)
+                holdToHost(now, now + cycles);
             bozo::port::accountCycles(rt, ctx, cycles);
             g_pass.last = now + cycles;
             g_stats.skipped += cycles / delta;

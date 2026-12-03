@@ -328,6 +328,13 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
   end and the audio provider) and the least time. The same run (hashes identical); about 99.7% of the passes skipped.
   Side by side headless: 30% less wall time, 20% less CPU; `--hidden` to frame 13500: 56.8 game frames/s (34.3 for the
   build before, the same moment). `COD5_WAIT_LOOP=1` runs every pass; `COD5_TRACE_WAIT=1` counts them.
+  In a window this first ran the game too fast in places (soldiers sped across the farm, the world warped while
+  running): there the timers' alarms and DelayThread's wake-ups also wait for the host's clock (libs/timer.cpp
+  hostDue), and the EE clock moved on at once got ahead of it, so those threads woke late, in a batch. Headless runs,
+  with no host clock, showed nothing. In real time the skip now sleeps until the host's clock reaches where it moves
+  the EE's (the two tied once, tied again when the host falls a tenth of a second behind): the farm at 57 to 60 game
+  frames/s, after game frame ~10900 (one host frame per game frame) the console's 30, where the bad skip ran 60 and
+  every pass by pass 14 to 17.
 - **UNPACK without divides** (runtime/cod5_vu1.cpp `unpackStraightAs`): each vector's place was `k / WL`, `k % WL`
   (a 32-bit divide each, the most of the VIF's own time once VU1 was the bottleneck); now counted, and the common form
   a template per field size and count. 3% to 4% less wall time side by side.
@@ -338,8 +345,8 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
 - **XGKICK copied once** (runtime/cod5_vu1.cpp `sendPacket`, cod5_gs.cpp `vu1Packet`): a kick's packets were gathered a
   qword at a time into a vector, then copied into the GS stage's block; they are one run of VU memory (wrapping at its
   end), now counted and copied straight into the block. 3% to 4% less wall time side by side.
-- Where it stands: in a window (`--hidden` to frame 14500) level 1 holds the console's rate, 60 game frames/s (30
-  pictures/s on the farm, 60 after game frame ~10900), every 2-second window between 59 and 60; `--hidden` is held to
+- Where it stands: in a window (`--hidden`) level 1 holds about the console's rate, 57 to 60 host frames/s on the farm
+  (two host frames per game frame there), 30 after game frame ~10900 (one per game frame); `--hidden` is held to
   that rate, so it no longer measures speed-ups: compare headless runs side by side (bench/pair2.ps1). Headless, per
   1000 frames: VIF1/VU1 busy ~8.3 s, GS ~9.8 s.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
