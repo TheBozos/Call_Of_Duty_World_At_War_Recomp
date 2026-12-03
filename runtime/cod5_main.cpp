@@ -102,6 +102,7 @@ namespace
     {
     public:
         static constexpr uint32_t kViewPointer = 0x5980c0;
+        static constexpr uint32_t kControlBlocked = 0x4d8f38;
         static constexpr float kRadiansPerPixel = 0.0022f; // ~0.126 degrees a count (a PC shooter's at sensitivity 1)
         static constexpr float kPitchLimit = 1.3f;
 
@@ -130,6 +131,12 @@ namespace
                 dx_ = dy_ = 0;
             }
             if (dx == 0 && dy == 0)
+                return;
+            // The player's control is off (the word at 0x4d8f38: 1 through the opening cutscene and while paused, 0 in
+            // play; found by RAM diffs of a paused run): the motion is dropped, as the stick would be.
+            uint32_t blocked;
+            std::memcpy(&blocked, ram + kControlBlocked, 4);
+            if (blocked)
                 return;
             uint32_t object;
             std::memcpy(&object, ram + kViewPointer, 4);
