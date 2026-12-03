@@ -331,6 +331,10 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
 - **UNPACK without divides** (runtime/cod5_vu1.cpp `unpackStraightAs`): each vector's place was `k / WL`, `k % WL`
   (a 32-bit divide each, the most of the VIF's own time once VU1 was the bottleneck); now counted, and the common form
   a template per field size and count. 3% to 4% less wall time side by side.
+- **DIV inline** (runtime/cod5_vu1.h `fastDiv`): ps2f::div rounds the exact quotient to nearest even, as the host's
+  divide does; with both operands normal and the quotient well inside the normal range the host's divide is used,
+  inline (no call, no 64-bit integer divide, no registers spilled around it); everything else takes the exact path.
+  About 4% less wall time side by side.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
   frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
   through the programs' own writes too, not only UNPACK's).

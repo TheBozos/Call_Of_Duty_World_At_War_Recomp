@@ -137,6 +137,23 @@ namespace cod5::vu1
     // The flags of a fast FMAC result, as bozo/ops_vu0.h's setFlags sets them but for underflow and overflow (clear): the
     // MAC's Z (bits 0-3, x = bit 3) and S (4-7) of the fields written, the status's Z / S (bits 0, 1) and their sticky
     // copies (6, 7). What Asura's programs read (FMAND, FSAND 0x2: clip and facing tests).
+    // DIV's Q (bozo::vu0::div) inline, from the host's divide when it gives the same bits: both operands normal and the
+    // quotient well inside the normal range. ps2f::div rounds the exact quotient to nearest even, as the host does;
+    // zeros, denormals, exponent 255 (a number on the PS2, not on the host) and quotients near either end of the range
+    // (the PS2 saturates and flushes) take the exact path. No I or D flag is set there: the status keeps the others.
+    inline uint32_t fastDiv(R5900Context *ctx, uint32_t a, uint32_t b)
+    {
+        if (bozo::ps2f::normal(a) && bozo::ps2f::normal(b))
+        {
+            const uint32_t r = bozo::ps2f::hostBits(bozo::ps2f::hostFloat(a) / bozo::ps2f::hostFloat(b));
+            if (bozo::ps2f::expOf(r) - 2u < 252u)
+            {
+                ctx->vu0_status &= ~0x30u;
+                return r;
+            }
+        }
+        return bozo::vu0::div(ctx, a, b);
+    }
     inline void fastFlags(R5900Context *ctx, const Vec &v, uint32_t dest)
     {
         uint32_t mac = 0;

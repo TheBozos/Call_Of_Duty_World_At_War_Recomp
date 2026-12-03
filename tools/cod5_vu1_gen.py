@@ -519,6 +519,7 @@ def emit_program(name, mem, labels, lines, full=None):
             if status_read and "iNext" in b:
                 b = b.replace("ctx->vu0_status", "statusSeen")
             b = b.replace("; move(l, ", "; fastMove(l, ")  # (cod5_vu1.h: one 128-bit blend)
+            b = re.sub(r"\bdiv\(ctx, ", "fastDiv(ctx, ", b)  # (cod5_vu1.h: the host's divide where it is exact)
             lines.append("        " + b)
         if p.ubody:
             lines.append("        {")
