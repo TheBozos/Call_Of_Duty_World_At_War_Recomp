@@ -66,6 +66,11 @@ namespace cod5::gs
             // The batch scales the frame so far (Cd x As / Cd x FIX with a factor above 1): drawn as the frame sampled and
             // modulated (0 when not).
             uint32_t frameScale = 0;
+            // TEST's AFAIL FB_ONLY / RGB_ONLY with a real alpha test: the colour is written for every pixel, the Z only where
+            // the test passes. Drawn as two batches: the colour with no Z write, then the Z alone, alpha tested (zPass).
+            bool zPass = false;
+            Material::AlphaFunc zPassFunc{};
+            uint8_t zPassRef = 0;
             uint32_t imageLeft = 0; // an IMAGE packet's qwords still to come (its data may follow in the next transfer)
             uint32_t rgba = 0x80808080u;
             float s = 0, t = 0, q = 1.0f;
@@ -125,7 +130,21 @@ namespace cod5::gs
                 PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
                               gs.batchKey[8], gs.batchKey[5], gs.batchKey[6],
                               g_fromVu1 ? cod5::vu1::source() : 0xffffffffu, g_fromVu1 ? cod5::vu1::callNumber() : 0};
-                g_pending.push_back(std::move(d));
+                if (gs.zPass)
+                {
+                    PendingDraw z = d;
+                    z.material.alphaTest = true;
+                    z.material.alphaFunc = gs.zPassFunc;
+                    z.material.alphaRef = gs.zPassRef;
+                    z.material.depthWrite = true;
+                    z.material.colourMask = 0;
+                    z.material.gsBlend = false;
+                    z.material.blend = Material::Blend::Opaque;
+                    g_pending.push_back(std::move(d));
+                    g_pending.push_back(std::move(z));
+                }
+                else
+                    g_pending.push_back(std::move(d));
                 ++gs.batches;
             }
             gs.batch.clear();
@@ -182,6 +201,7 @@ namespace cod5::gs
             std::copy(key, key + 11, gs.batchKey);
             gs.batchOpen = true;
             gs.skip = false;
+            gs.zPass = false;
             gs.uvScale[0] = gs.uvScale[1] = 1.0f;
             Material m;
             const bool tme = (attr >> 4) & 1, fge = (attr >> 5) & 1, abe = (attr >> 6) & 1;
@@ -290,8 +310,19 @@ namespace cod5::gs
             // its depth. Asura draws its 2D with ATST NEVER + FB_ONLY (colour always, no Z): the test is dropped for the
             // colour (BoFDQ's reader adds a depth-only pass for the Z of passing pixels; not needed for the 2D yet).
             const uint32_t afail = static_cast<uint32_t>(test >> 12) & 3u;
+            gs.zPass = false;
             if (m.alphaTest && (afail == 1 || afail == 3))
             {
+                // Any other test: the Z of the passing pixels in a second, depth-only batch (foliage and ivy: GEQUAL 0x7c,
+                // alpha blended; their clear texels writing Z hid what was drawn behind them later).
+                if (m.alphaFunc != static_cast<Material::AlphaFunc>(0) && m.alphaFunc != static_cast<Material::AlphaFunc>(1) &&
+                    m.depthWrite)
+                {
+                    gs.zPass = true;
+                    gs.zPassFunc = m.alphaFunc;
+                    gs.zPassRef = m.alphaRef;
+                    m.depthWrite = false;
+                }
                 // ATST NEVER: every pixel fails, so none writes Z (the sky backdrop Asura draws first, opaque with a near Z,
                 // otherwise hid the scene behind it).
                 if (m.alphaFunc == static_cast<Material::AlphaFunc>(0))

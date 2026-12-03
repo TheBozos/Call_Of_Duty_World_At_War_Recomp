@@ -189,6 +189,10 @@ Found and fixed on the way:
 - **ATST NEVER + FB_ONLY writes no Z**: the first draw of a frame (a sky backdrop) is opaque with a near Z and an alpha
   test that always fails with AFAIL FB_ONLY: colour written, Z kept. Writing its Z hid the scene behind it (the left
   half of the opening cutscene was a dark panel).
+- **Other alpha tests with FB_ONLY write Z only where they pass**: foliage and ivy are alpha blended with ATST GEQUAL
+  0x7c and AFAIL FB_ONLY. Every pixel gets colour; only texels at 0x7c and up get Z. Dropping the test let the clear
+  texels write Z, which left a pale box of sky around ivy wherever it hid later draws. Now each such draw becomes two
+  batches: the colour with no Z write, then a depth-only pass with the alpha test.
 - **The glow chain moves**: in the opening cutscene its buffers are FBP 0x160..0x16a; they used up the 14 target
   images, so the shadow buffers (FBP 0xe8..0x110, 128 x 128, sampled with Cd x (1 - As)) got none and their draws were
   skipped. Every FBP from 0x150 to 0x19f is now treated as the glow chain (left out).
