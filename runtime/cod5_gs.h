@@ -32,4 +32,6 @@ namespace cod5::gs
     void install(bozo::port::Registry &registry, bozo::libs::Libraries &libraries, uint8_t *ram, Runtime *rt);
     // A movie picture shown as the whole frame (runtime/cod5_movie.cpp), in place of the game's frame being built.
     void showPicture(std::shared_ptr<const bozo::render::Texture> picture);
+    // The drawing threads' work finished and the threads ended (at the run's end, before the statics go).
+    void shutdown();
 } // namespace cod5::gs

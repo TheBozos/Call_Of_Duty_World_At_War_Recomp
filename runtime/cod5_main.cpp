@@ -6,6 +6,8 @@
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/free_host.h"
 #include "bozo/port.h"
+#include "cod5_crash.h"
+#include "cod5_gs.h"
 #include "cod5_functions.h"
 #include "cod5_port.h"
 #include <algorithm>
@@ -333,6 +335,7 @@ namespace
 
 int main(int argc, char **argv)
 {
+    cod5::installCrashTrace();
     bozo::host::FreeOptions options;
     options.framePeriodCycles = 294912000 / 60;
     bool window = false;
@@ -504,9 +507,11 @@ int main(int argc, char **argv)
         }
         catch (const std::exception &e)
         {
+            cod5::gs::shutdown();
             std::fprintf(stderr, "[cod5] native failure: %s\n", e.what());
             return 1;
         }
+        cod5::gs::shutdown();
         if (!dumpRam.empty())
             if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
             {

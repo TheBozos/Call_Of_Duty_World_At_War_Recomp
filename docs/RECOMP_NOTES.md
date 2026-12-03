@@ -290,7 +290,26 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
   kept pipe write or a stop can see them. The hot programs went from three pipe writes a pair to about one in four,
   and 840 flag settings to 217. `COD5_VU1_HASH=1` prints a running hash of every packet VU1 sends: the same,
   packet for packet, as before the change over 13500 frames of `--headless` (deterministic).
-- Left: the VU1 programs themselves (~33%), the dispatcher and kernel (~15%), texture decode (~6%).
+- **Drawing on two threads of its own** (runtime/cod5_gs.cpp, `Worker`): the game never reads VU1 or the GS back
+  (VU status reads answer idle), so a started DMA chain is copied at its kick and its work runs elsewhere, as VU1 and
+  the GS run beside the EE on the console. One thread follows the VIF1 codes and runs the VU1 programs; what they send
+  the GS goes on, copied and in order, to the second (GS registers, triangles, texture uploads). Asura kicks a frame's
+  render list late in the next frame, so waiting for it at the frame's end overlapped almost nothing: a frame's end
+  now draws the frame before (one frame of latency, as the console's deferred renderer has), and its drawing runs
+  beside the game code. `COD5_GS_THREAD=0` all on the game's thread, `1` the threads without the frame's delay,
+  `2` the default. `COD5_DRAW_HASH=1` prints a running hash of every published draw (vertices, TEX0, FRAME, texels):
+  the same in all three modes. `COD5_GS_THREAD_STATS=1` prints, per 1000 frames, the game's wait and each thread's
+  busy time. Level 1 side by side, headless: 1.70x to 1.75x faster than one thread; `--hidden` to frame 13500 as above:
+  33.7 game frames/s (21.7 before).
+  The run ends inside a frame's end with work still on the threads: `cod5::gs::shutdown` ends them before the statics
+  go (without it, runs crashed at their end).
+- **VU1 tight translations** (tools/cod5_vu1_gen.py, `FAST`): the four hot programs also get a translation entered
+  only at the starts known (recomp/cod5_vu1_entries.txt) and jumping only to subroutine returns and those starts;
+  anything else goes on in the full one (`io.slow`, reported once per address). About 2% less CPU.
+- Left: the VU1 thread is the limit now (busy most of each frame); the hot programs are spread over ~370 KB of code
+  each, no single hot spot. Copying the VU registers into locals per call was tried and was 5% slower.
+- `COD5_CRASH_TRACE=1` (runtime/cod5_crash.cpp): an unhandled crash prints its place and calls to stderr (nm addresses)
+  and ends the process, with no report window.
 
 ## Stages
 

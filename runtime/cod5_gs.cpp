@@ -14,15 +14,22 @@
 #include "cod5_functions.h"
 
 #include "bozo/ee/dispatcher.h"
+#include "bozo/hash.h"
 #include "bozo/libs/libraries.h"
 #include "bozo/render/renderer.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace cod5::gs
@@ -100,6 +107,8 @@ namespace cod5::gs
         };
         std::vector<PendingDraw> g_pending;
         bool g_fromVu1 = false;
+        uint32_t g_kickSource = 0xffffffffu; // the VU1 program and entry of the packet being drawn (vu1Packet)
+        uint64_t g_kickCall = 0;              // its call's number
         bool g_debugPacket = false; // COD5_GS_CALL
         bool g_bigShow = false; // the frame being built is COD5_DRAW_AT's (set at publish)
         uint64_t g_tagKinds[4] = {};
@@ -129,7 +138,7 @@ namespace cod5::gs
             {
                 PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
                               gs.batchKey[8], gs.batchKey[5], gs.batchKey[6],
-                              g_fromVu1 ? cod5::vu1::source() : 0xffffffffu, g_fromVu1 ? cod5::vu1::callNumber() : 0};
+                              g_fromVu1 ? g_kickSource : 0xffffffffu, g_fromVu1 ? g_kickCall : 0};
                 if (gs.zPass)
                 {
                     PendingDraw z = d;
@@ -434,7 +443,7 @@ namespace cod5::gs
             {
                 const float w = std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x});
                 const float h = std::max({a.y, b.y, c.y}) - std::min({a.y, b.y, c.y});
-                auto &e = g_bigBySource[g_fromVu1 ? cod5::vu1::source() : 0xffffffffu];
+                auto &e = g_bigBySource[g_fromVu1 ? g_kickSource : 0xffffffffu];
                 ++e.second;
                 if (w > 512.0f || h > 448.0f)
                 {
@@ -718,6 +727,103 @@ namespace cod5::gs
             return (address & 0x80000000u) ? spr + (address & 0x3ff0u) : ram + (address & 0x1fffff0u);
         }
 
+        // The GS side's work on threads of its own, as the console's VU1 and GS run beside the EE: Asura kicks a frame's
+        // whole render list (one VIF1 chain) at the start of the next frame and goes on with its game code, which never
+        // reads anything back (VU status reads answer idle: runtime/cod5_port.cpp). A started chain is copied at its
+        // kick, as the DMA would read it then. Two stages, like VIF1 / VU1 and the GS: g_vif follows the VIF codes and
+        // runs the VU1 programs; what they send the GS (XGKICK packets, DIRECT, PATH3 and its windows, the GIF chains)
+        // goes on, copied and in order, to g_gsStage (the GS registers, the triangles, the texture uploads). Each stage
+        // runs its jobs in order, so what is drawn is the same as at once. The frame is published (and a movie picture
+        // shown) once both are done. COD5_GS_THREAD=0: all at once on the game's thread, as before.
+        int threadMode();
+        class Worker
+        {
+        public:
+            ~Worker() { stop(); }
+
+            // Ends the thread once the jobs posted are done.
+            void stop()
+            {
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    m_quit = true;
+                }
+                m_wake.notify_one();
+                if (m_thread.joinable())
+                    m_thread.join();
+            }
+
+            void post(std::function<void()> job)
+            {
+                if (threadMode() == 0)
+                {
+                    job();
+                    return;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (!m_thread.joinable())
+                        m_thread = std::thread([this] { run(); });
+                    m_jobs.push_back(std::move(job));
+                }
+                m_wake.notify_one();
+            }
+
+            // Waits for every job posted so far.
+            void sync()
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                m_idle.wait(lock, [this] { return m_jobs.empty() && !m_busy; });
+            }
+
+            // The time spent in jobs since the last call (COD5_GS_THREAD_STATS).
+            double takeBusy()
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                const double busy = m_busyTime;
+                m_busyTime = 0;
+                return busy;
+            }
+
+        private:
+            void run()
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                for (;;)
+                {
+                    m_wake.wait(lock, [this] { return m_quit || !m_jobs.empty(); });
+                    if (m_jobs.empty())
+                        return;
+                    std::function<void()> job = std::move(m_jobs.front());
+                    m_jobs.pop_front();
+                    m_busy = true;
+                    lock.unlock();
+                    const auto t0 = std::chrono::steady_clock::now();
+                    job();
+                    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                    lock.lock();
+                    m_busyTime += took;
+                    m_busy = false;
+                    if (m_jobs.empty())
+                        m_idle.notify_all();
+                }
+            }
+
+            std::mutex m_mutex;
+            std::condition_variable m_wake, m_idle;
+            std::deque<std::function<void()>> m_jobs;
+            std::thread m_thread;
+            bool m_busy = false, m_quit = false;
+            double m_busyTime = 0; // (COD5_GS_THREAD_STATS, under m_mutex)
+        };
+        Worker g_vif, g_gsStage;
+        void syncStages()
+        {
+            g_vif.sync(); // (first: it posts to the GS stage)
+            g_gsStage.sync();
+        }
+        using Qwords = std::vector<std::array<uint64_t, 2>>;
+
         // A source chain's tags and data in transfer order: (tag qword address or 0, data qword addresses).
         template <typename Tag, typename Data>
         void walkChain(uint8_t *ram, uint8_t *spr, uint32_t tagAddress, Tag onTag, Data onData)
@@ -834,9 +940,7 @@ namespace cod5::gs
         // A chain to the GIF (PATH3): its data, delivered as PATH3 is opened (path3VifCode), or at once while open.
         void gifChain(uint8_t *ram, uint8_t *spr, uint32_t tag)
         {
-            // What an earlier chain left is delivered first (the GIF finishes a chain before the next).
-            path3Deliver(true);
-            std::vector<const uint8_t *> qwords;
+            std::vector<std::array<uint64_t, 2>> qwords;
             walkChain(ram, spr, tag,
                       [&](const uint32_t *t)
                       {
@@ -844,18 +948,29 @@ namespace cod5::gs
                               std::printf("[cod5:gifseq] tag id %u qwc %u addr %08x at qword %zu\n", (t[0] >> 28) & 7,
                                           t[0] & 0xffff, t[1], qwords.size());
                       },
-                      [&](const uint8_t *q) { qwords.push_back(q); });
-            static const bool whole = std::getenv("COD5_PATH3_AT_KICK") != nullptr;
-            if (whole || !g_path3.masked)
-            {
-                gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i], 16); }, static_cast<uint32_t>(qwords.size()));
-                return;
-            }
-            g_path3.data.resize(qwords.size());
-            for (size_t i = 0; i < qwords.size(); ++i)
-                std::memcpy(g_path3.data[i].data(), qwords[i], 16);
-            g_path3.at = 0;
+                      [&](const uint8_t *q)
+                      {
+                          qwords.emplace_back();
+                          std::memcpy(qwords.back().data(), q, 16);
+                      });
+            g_vif.post([qwords = std::move(qwords)]() mutable { g_gsStage.post(
+                [qwords = std::move(qwords)]() mutable
+                {
+                    // What an earlier chain left is delivered first (the GIF finishes a chain before the next).
+                    path3Deliver(true);
+                    static const bool whole = std::getenv("COD5_PATH3_AT_KICK") != nullptr;
+                    if (whole || !g_path3.masked)
+                    {
+                        gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i].data(), 16); },
+                                  static_cast<uint32_t>(qwords.size()));
+                        return;
+                    }
+                    g_path3.data = std::move(qwords);
+                    g_path3.at = 0;
+                }); });
         }
+
+        void vifCodes(const std::vector<uint32_t> &w, const std::vector<uint8_t> &lane);
 
         // A chain to VIF1 (TTE: each tag's upper two words are VIF codes): the codes followed, DIRECT packets drawn.
         void vifChain(uint8_t *ram, uint8_t *spr, uint32_t tag)
@@ -883,8 +998,13 @@ namespace cod5::gs
                     for (uint8_t k = 0; k < 4; ++k)
                         lane.push_back(k);
                 });
+            g_vif.post([w = std::move(w), lane = std::move(lane)] { vifCodes(w, lane); });
+        }
+
+        // A VIF1 chain's words as VIF1 receives them (vifChain), on the worker.
+        void vifCodes(const std::vector<uint32_t> &w, const std::vector<uint8_t> &lane)
+        {
             size_t i = 0;
-            std::vector<uint32_t> direct;
             while (i < w.size())
             {
                 const uint32_t code = w[i];
@@ -895,11 +1015,12 @@ namespace cod5::gs
                     while (i < w.size() && lane[i] != 0)
                         ++i;
                     const uint32_t qwc = imm ? imm : 0x10000;
-                    direct.clear();
+                    std::vector<uint32_t> direct;
                     while (i < w.size() && direct.size() < static_cast<size_t>(qwc) * 4)
                         direct.push_back(w[i++]);
-                    gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &direct[4 * k], 16); },
-                              static_cast<uint32_t>(direct.size() / 4));
+                    g_gsStage.post([direct = std::move(direct)]
+                                   { gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &direct[4 * k], 16); },
+                                               static_cast<uint32_t>(direct.size() / 4)); });
                     continue;
                 }
                 if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17)
@@ -912,7 +1033,7 @@ namespace cod5::gs
                                 cmd == 0x06 ? "MSKPATH3" : cmd == 0x10 ? "FLUSHE" : cmd == 0x11 ? "FLUSH" : cmd == 0x13 ? "FLUSHA"
                                 : cmd >= 0x50 ? "DIRECT" : "MSCAL", imm);
                 if (cmd == 0x06 || cmd == 0x13)
-                    path3VifCode(cmd, imm);
+                    g_gsStage.post([cmd, imm] { path3VifCode(cmd, imm); });
                 // UNPACK, MPG, the VU1 programs (MSCAL / MSCNT: their XGKICKs come back through vu1Packet), the VIF
                 // registers: runtime/cod5_vu1.cpp.
                 i = cod5::vu1::command(w.data(), i, w.size());
@@ -976,15 +1097,34 @@ namespace cod5::gs
             return g_shown;
         }
 
-        // The frame the game sent, to the renderer.
-        void publish()
+        // The frames closed on the GS stage (closeFrame), each its draws, oldest first, waiting to be drawn (drawFrame).
+        std::mutex g_readyMutex;
+        std::condition_variable g_readyChanged;
+        std::deque<std::vector<PendingDraw>> g_ready;
+        uint64_t g_closed = 0, g_posted = 0; // frames closed, frames whose close was posted
+
+        // The end of the frame the game sent, on the GS stage: its draws complete, put aside for drawFrame.
+        void closeFrame()
         {
             flush();
-            auto &r = bozo::render::Renderer::instance();
+            // COD5_DRAW_HASH=1: a running hash of what is drawn (each draw's vertices, TEX0, FRAME and texels), printed
+            // every 100 frames: a change that should draw the same (the GS thread, a faster path) is checked with it.
+            static const bool drawHash = std::getenv("COD5_DRAW_HASH") != nullptr;
+            if (drawHash)
+            {
+                static uint64_t h = 0;
+                for (const PendingDraw &d : g_pending)
+                {
+                    h = bozo::hash::xxh64(d.vertices.data(), d.vertices.size() * sizeof(Vertex), h);
+                    const uint64_t words[2] = {d.material.tex0, d.frame};
+                    h = bozo::hash::xxh64(words, sizeof words, h);
+                    if (d.texture)
+                        h = bozo::hash::xxh64(d.texture->rgba.data(), d.texture->rgba.size() * 4, h);
+                }
+                if (g_frames % 100 == 0)
+                    std::printf("[cod5:gs] draw hash at %llu: %016llx%c", (unsigned long long)g_frames, (unsigned long long)h, 10);
+            }
             const bozo::render::Screen s = screen();
-            if (!g_open)
-                r.beginFrame(s);
-            static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             // COD5_DRAW_AT=<frame>: every draw of that frame (its vertices' extent, first colour, TEX0, blend, clip).
             static const long long drawAt = std::getenv("COD5_DRAW_AT") ? std::atoll(std::getenv("COD5_DRAW_AT")) : -1;
             if (static_cast<long long>(g_frames) == drawAt)
@@ -1036,11 +1176,42 @@ namespace cod5::gs
                     }
                 }
             }
+            std::vector<PendingDraw> shown = std::move(completeFrame());
+            if (trace() && (trace() >= 2 || g_frames % 60 == 0))
+                std::printf("[cod5:gs] frame %llu: %llu sends, %zu draws, %llu triangles, %llu missing textures, %llu uploads, "
+                            "%llu VU1 calls; GIF tags packed %llu reglist %llu image %llu\n",
+                            (unsigned long long)g_frames, (unsigned long long)g_gs.sends, g_pending.size(),
+                            (unsigned long long)g_gs.triangles, (unsigned long long)g_gs.missingTextures,
+                            (unsigned long long)g_gs.uploads, (unsigned long long)g_gs.vu1Calls,
+                            (unsigned long long)g_tagKinds[0], (unsigned long long)g_tagKinds[1],
+                            (unsigned long long)(g_tagKinds[2] + g_tagKinds[3]));
+            g_tagKinds[0] = g_tagKinds[1] = g_tagKinds[2] = g_tagKinds[3] = 0;
+            g_pending.clear();
+            g_bigBySource.clear();
+            g_bigShow = static_cast<long long>(g_frames + 1) == drawAt;
+            g_seqFrame = std::getenv("COD5_VIF_SEQ") && static_cast<long long>(g_frames + 1) == std::atoll(std::getenv("COD5_VIF_SEQ"));
+            g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
+            ++g_frames;
+            {
+                std::lock_guard<std::mutex> lock(g_readyMutex);
+                g_ready.push_back(std::move(shown));
+                ++g_closed;
+            }
+            g_readyChanged.notify_all();
+        }
+
+        // A closed frame's draws, to the renderer (the game's thread).
+        void drawFrame(std::vector<PendingDraw> &shown)
+        {
+            auto &r = bozo::render::Renderer::instance();
+            const bozo::render::Screen s = screen();
+            if (!g_open)
+                r.beginFrame(s);
+            static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             // COD5_FLAT=1 (bring-up): every draw untextured, opaque, in a colour of its own, depth as the game set it: the
             // geometry's shape alone.
             static const bool flat = std::getenv("COD5_FLAT") != nullptr;
             uint32_t index = 0;
-            std::vector<PendingDraw> &shown = completeFrame();
             for (PendingDraw &d : shown)
             {
                 r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
@@ -1083,23 +1254,58 @@ namespace cod5::gs
                 r.draw(m, kIdentity, q, 6);
             }
             r.endFrame();
-            if (trace() && (trace() >= 2 || g_frames % 60 == 0))
-                std::printf("[cod5:gs] frame %llu: %llu sends, %zu draws, %llu triangles, %llu missing textures, %llu uploads, "
-                            "%llu VU1 calls; GIF tags packed %llu reglist %llu image %llu\n",
-                            (unsigned long long)g_frames, (unsigned long long)g_gs.sends, g_pending.size(),
-                            (unsigned long long)g_gs.triangles, (unsigned long long)g_gs.missingTextures,
-                            (unsigned long long)g_gs.uploads, (unsigned long long)g_gs.vu1Calls,
-                            (unsigned long long)g_tagKinds[0], (unsigned long long)g_tagKinds[1],
-                            (unsigned long long)(g_tagKinds[2] + g_tagKinds[3]));
-            g_tagKinds[0] = g_tagKinds[1] = g_tagKinds[2] = g_tagKinds[3] = 0;
-            g_pending.clear();
-            g_bigBySource.clear();
-            g_bigShow = static_cast<long long>(g_frames + 1) == drawAt;
-            g_seqFrame = std::getenv("COD5_VIF_SEQ") && static_cast<long long>(g_frames + 1) == std::atoll(std::getenv("COD5_VIF_SEQ"));
-            g_gs.sends = g_gs.triangles = g_gs.batches = g_gs.missingTextures = g_gs.uploads = g_gs.vu1Calls = 0;
-            ++g_frames;
             r.beginFrame(s);
             g_open = true;
+        }
+
+        // The GS threads' mode (COD5_GS_THREAD): 0 all on the game's thread, 1 the threads with each frame drawn at its
+        // own end, 2 (the default) the threads a frame behind: the end of a frame draws the one before, whose drawing
+        // went on beside this frame's game code, as on the console (Asura's deferred renderer kicks a frame's render list
+        // late in the next frame: waited for at once, the threads hardly run beside the game).
+        int threadMode()
+        {
+            static const int mode = [] { const char *e = std::getenv("COD5_GS_THREAD"); return e ? std::atoi(e) : 2; }();
+            return mode;
+        }
+
+        // The frame's end: its close posted behind its work, then the frame due drawn.
+        void publish()
+        {
+            g_vif.post([] { g_gsStage.post([] { closeFrame(); }); });
+            const uint64_t posted = ++g_posted;
+            const uint64_t due = threadMode() == 2 ? posted - 1 : posted;
+            std::vector<PendingDraw> frame;
+            bool have = false;
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                std::unique_lock<std::mutex> lock(g_readyMutex);
+                g_readyChanged.wait(lock, [&] { return g_closed >= due; });
+                // COD5_GS_THREAD_STATS=1: per 1000 frames, the time the game waited for the GS threads and their busy time.
+                static const bool stats = std::getenv("COD5_GS_THREAD_STATS") != nullptr;
+                if (stats)
+                {
+                    static auto since = t0;
+                    static double waited = 0;
+                    const auto t1 = std::chrono::steady_clock::now();
+                    waited += std::chrono::duration<double>(t1 - t0).count();
+                    if (posted % 1000 == 0)
+                    {
+                        std::printf("[cod5:gs] 1000 frames in %.1f s: the game waited %.1f s; busy: VIF1/VU1 %.1f s, GS %.1f s%c",
+                                    std::chrono::duration<double>(t1 - since).count(), waited, g_vif.takeBusy(),
+                                    g_gsStage.takeBusy(), 10);
+                        since = t1;
+                        waited = 0;
+                    }
+                }
+                if (!g_ready.empty())
+                {
+                    frame = std::move(g_ready.front());
+                    g_ready.pop_front();
+                    have = true;
+                }
+            }
+            if (have)
+                drawFrame(frame);
         }
 
         // Asura's end of frame (0x259618): WaitForDeferredRendering, sceGsSyncV only when its vsync flag (gp - 0x77b8) is
@@ -1144,18 +1350,37 @@ namespace cod5::gs
             if (chain)
                 gifChain(g_ram, spr, c.tadr);
             else
-                gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwordAt(g_ram, spr, c.madr + 16 * i), 16); }, c.qwc);
+            {
+                std::vector<std::array<uint64_t, 2>> qwords(c.qwc);
+                for (uint32_t i = 0; i < c.qwc; ++i)
+                    std::memcpy(qwords[i].data(), qwordAt(g_ram, spr, c.madr + 16 * i), 16);
+                g_vif.post([qwords = std::move(qwords)]() mutable { g_gsStage.post([qwords = std::move(qwords)]
+                              { gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i].data(), 16); },
+                                          static_cast<uint32_t>(qwords.size())); }); });
+            }
         }
     } // namespace
 
     namespace
     {
         // A GIF packet chain a VU1 program kicked (PATH1).
+        void drawPacket(const uint8_t *qwords, uint32_t count, bool debug, uint32_t source, uint64_t call);
         void vu1Packet(const uint8_t *qwords, uint32_t count)
         {
             // COD5_GS_CALL=<n>: the vertices and triangles of VU1 call n's packets (and whether their batch is skipped).
             static const uint64_t debugCall = [] { const char *e = std::getenv("COD5_GS_CALL"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
-            g_debugPacket = cod5::vu1::callNumber() == debugCall;
+            const bool debug = cod5::vu1::callNumber() == debugCall;
+            std::vector<uint8_t> copy(qwords, qwords + 16u * count);
+            g_gsStage.post([copy = std::move(copy), count, debug, source = cod5::vu1::source(), call = cod5::vu1::callNumber()]
+                           { drawPacket(copy.data(), count, debug, source, call); });
+        }
+
+        // An XGKICK's packet on the GS stage.
+        void drawPacket(const uint8_t *qwords, uint32_t count, bool debug, uint32_t source, uint64_t call)
+        {
+            g_debugPacket = debug;
+            g_kickSource = source;
+            g_kickCall = call;
             if (g_debugPacket)
                 std::printf("[cod5:gscall] packet of %u qwords, prim %03llx tex0 %016llx%s", count, (unsigned long long)g_gs.prim,
                             (unsigned long long)g_gs.tex0[0], "\n");
@@ -1165,13 +1390,27 @@ namespace cod5::gs
         }
     } // namespace
 
+    void shutdown()
+    {
+        // (The run ends inside a frame's end, its last frame's work still on the threads: done and the threads ended
+        // before the program's statics they use go.)
+        g_vif.stop(); // (first: it posts to the GS stage)
+        g_gsStage.stop();
+    }
+
     void showPicture(std::shared_ptr<const bozo::render::Texture> picture)
     {
+        syncStages();
         auto &r = bozo::render::Renderer::instance();
         const bozo::render::Screen s = screen();
         if (!g_open)
             r.beginFrame(s);
         // The game's frame so far is dropped: the movie is the whole frame.
+        {
+            std::lock_guard<std::mutex> lock(g_readyMutex);
+            g_ready.clear();
+            g_closed = g_posted;
+        }
         g_pending.clear();
         g_held.clear();
         g_heldBuffer = ~0u;
