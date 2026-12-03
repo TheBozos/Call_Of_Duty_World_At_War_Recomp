@@ -273,8 +273,8 @@ Found and fixed on the way:
 
 State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine). The opening cutscene (a daytime
 training camp: soldiers, a jeep, buildings, trees, grass, sky, shadows) and the first in-game views draw whole; the
-view turns with the right stick (pad script `RRIGHT`, `RUP`...). Still missing: the glow chain (FBP 0x150..0x19f,
-left out); the sky box's edges may show.
+view turns with the right stick (pad script `RRIGHT`, `RUP`...). Still missing: the glow (FBP 0x150..0x1bf past the
+distance blur, left out: "The end of frame's blur and glow" below); the sky box's edges may show.
 
 ## Speed
 
@@ -397,6 +397,29 @@ the cases it met).
 
 Tools for this: `COD5_DUMP_VU1=FILE` (VU1's data memory at the end of a run), `tools/pcsx2/pcsx2_dump.py` (PCSX2's EE
 RAM through PINE after S seconds; PINE reads VU memory as zeros).
+
+### The end of frame's blur and glow
+
+The farm in play is ~12 levels darker than PCSX2's (mean 130 / 119 / 101 against 142 / 131 / 113). The difference is
+the chain Asura draws after the scene (frame 5500 of `route_l1_nopress`, draws 981 - 1010, decoded with the GS's
+registers and vertices of each draw and a simulation of the GS memory in Python):
+
+- **Distance blur** (981 - 987): the frame copied to FBP 0x150 at FBW 8 (512 x 448), blurred there (Cd x 0x20 + a
+  bilinear read a pixel and a third over x 0x60), then at half and quarter size the same way, and the quarter laid over
+  the frame (Cs - Cd) x 0x26 + Cd where the Z test passes against z 8868: the far pixels only. Plain 32-bit draws:
+  now drawn, FBP 0x150 (0x160 in the opening cutscene) at FBW 8 / PSMCT32 a render target, its reads bilinear as
+  TEX1 says. The sky and the far trees soften as in PCSX2; the rest is unchanged.
+- **Glow** (988 - 1009), still left out: the frame at half size x 0x8c into FBP 0x188 (256 x 224), blurred, then its
+  luma through a palette: the same memory written as PSMCT16 with an 8-pixel shift and read as PSMT8 per page and
+  PSMT8H, which works out (checked pixel for pixel against the simulation) to
+  `L = min(255, min(255, R x 0x26 / 128 + B x 14 / 128) + G x 0x4c / 128)`, then `curve(L)` (the CLUT at block
+  0x3c00: 0 up to 95, then rising to 255 like a power of 2.4), on half the pixels of each 64 x 32 page in a fixed
+  pattern (the rest 0). Then a pyramid down to 16 x 14, each level blurred and added back up at half weight, and the
+  result added over the frame x 0x17 (blend 0,2,2,1).
+
+The GS memory trick itself cannot be drawn with images per FBP, but its result is a plain function of the pixels. A
+renderer pass for it needs what BozoEngine's materials lack: a weighted sum of the channels into one (the luma) and
+a 256-entry lookup on it. ColourLevels (gain, low, high per channel) is linear and per channel.
 
 ## Stages
 

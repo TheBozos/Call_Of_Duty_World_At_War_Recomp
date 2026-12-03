@@ -169,16 +169,20 @@ namespace cod5::gs
             uint16_t width = 0, height = 0;
         };
         std::map<uint32_t, Target> g_targets; // by FBP
-        // The glow chain at the end of a level's frame: the frame copied into FBP 0x150, brightened and downsampled there
-        // in tiles drawn with other buffer widths (FBW 8, 4, 2) and FBPs stepped a page at a time (0x151..0x159), FBP
-        // 0x188, then blended over the frame. Its pixels only line up with the GS's memory layout, which separate images
-        // per FBP do not model: left out for now (the frame without the glow). Its base moves with the scene (0x150 in
-        // play, 0x160..0x16a in the opening cutscene, where its eleven buffers used up the target images and the shadow
-        // buffers got none): every FBP from 0x150 to 0x19f.
+        // Asura's end-of-frame chain in a level (docs/RECOMP_NOTES.md, "The end of frame's blur and glow"), in the 512 x 448
+        // buffer after the display's (FBP 0x150 in play, 0x160 in the opening cutscene; up to 0x70 pages on):
+        //   - a distance blur: the frame copied in at FBW 8, blurred there at full, half and quarter size, and laid over the
+        //     frame's far pixels (depth tested). Plain 32-bit draws at FBW 8: render targets like any other;
+        //   - a glow: the frame at half size, its luma through a palette curve by reading the buffer as 16-bit and 8-bit
+        //     (PSMCT16 with an 8-pixel shift, PSMT8 per page, PSMT8H), a blur pyramid, added over the frame. Its pixels
+        //     only line up with the GS's memory layout, which separate images per FBP do not model: left out (every draw
+        //     and read there at another width or format, and FBW 8 / PSMCT32 ones past the blur).
+        bool glowChain(uint32_t fbp) { static const bool keep = std::getenv("COD5_GLOW_KEEP") != nullptr; return !keep && fbp >= 0x150u && fbp < 0x1c0u; }
+        // The distance blur's buffer: the chain's base at FBW 8 as PSMCT32.
+        bool distanceBlur(uint32_t fbp, uint32_t bw, uint32_t psm) { return (fbp == 0x150u || fbp == 0x160u) && bw == 8u && psm == 0u; }
         // Asura's two display buffers: it draws a frame into FBP 0, the next into FBP 0x70 (512 x 448 x 32 bits = 0x70
         // pages further) and flips between them. Both are the renderer's frame; a texture at either address is the frame.
         bool displayBuffer(uint32_t fbp) { return fbp == 0u || fbp == 0x70u; }
-        bool glowChain(uint32_t fbp) { static const bool keep = std::getenv("COD5_GLOW_KEEP") != nullptr; return !keep && fbp >= 0x150u && fbp < 0x1a0u; }
         Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
         {
             auto found = g_targets.find(fbp);
@@ -242,7 +246,8 @@ namespace cod5::gs
                     gs.uvScale[1] = th / sc.height;
                     sampled = true;
                 }
-                else if (glowChain(tbp / 32u) && ((tex0 >> 20) & 0x3fu) <= 2u)
+                else if (glowChain(tbp / 32u) && ((tex0 >> 20) & 0x3fu) <= 2u &&
+                         !((tbp & 31u) == 0 && distanceBlur(tbp / 32u, static_cast<uint32_t>(tex0 >> 14) & 0x3fu, static_cast<uint32_t>(tex0 >> 20) & 0x3fu)))
                     gs.skip = true; // (the glow chain's buffers, and reads at offsets inside them: 32/24/16-bit. Its
                                     // memory overlaps the 4- and 8-bit textures at block 0x3000 on, read as textures.)
                 else if ((tbp & 31u) == 0)
@@ -255,7 +260,11 @@ namespace cod5::gs
                         sampled = true;
                     }
                 if (sampled)
-                    m.nearest = true; // (the GS reads a target's pixels as texels)
+                    // (the GS reads a target's pixels as texels; the distance blur's steps sample between them, TEX1
+                    // MMAG bilinear)
+                    m.nearest = !(m.source != 0 && distanceBlur(tbp / 32u, static_cast<uint32_t>(tex0 >> 14) & 0x3fu,
+                                                                static_cast<uint32_t>(tex0 >> 20) & 0x3fu) &&
+                                  ((gs.tex1[c] >> 5) & 1u) != 0);
                 else
                 {
                     gs.texture = cod5::tex::fromTex0(tex0);
@@ -352,7 +361,8 @@ namespace cod5::gs
             gs.toTarget = false;
             if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); !displayBuffer(fbp))
             {
-                if (glowChain(fbp))
+                if (glowChain(fbp) && !distanceBlur(fbp, static_cast<uint32_t>(gs.frame[c] >> 16) & 0x3fu,
+                                                    static_cast<uint32_t>(gs.frame[c] >> 24) & 0x3fu))
                     gs.skip = true;
                 else if (Target *t = targetFor(fbp, gs.frame[c], gs.scissor[c]))
                 {
