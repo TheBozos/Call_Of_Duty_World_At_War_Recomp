@@ -74,6 +74,19 @@ namespace cod5::vu1
     // The flag-free arithmetic for programs that never read the MAC flags (Onimusha_Recomp's oni_vu1.h): four fields at
     // once in the host's floats, the result held to the PS2's range (no infinity, no NaN: the largest magnitude).
     inline __m128 fastLoad(const Vec &v) { return _mm_loadu_ps(reinterpret_cast<const float *>(v.u)); }
+    // A broadcast operand (one field, Q or I) kept in a register: bozo::vu0's bc / broadcast build a Vec in memory a
+    // 64-bit half at a time and the operation reads it whole, a store-forwarding stall at nearly every FMAC operation.
+    struct Bc
+    {
+        __m128 v;
+    };
+    template <int Field> inline Bc fastBc(const Vec &t)
+    {
+        const __m128 l = fastLoad(t);
+        return {_mm_shuffle_ps(l, l, Field * 0x55)};
+    }
+    inline Bc fastBroadcast(uint32_t bits) { return {_mm_castsi128_ps(_mm_set1_epi32(static_cast<int>(bits)))}; }
+    inline __m128 fastLoad(const Bc &b) { return b.v; }
     inline __m128 fastRange(__m128 r)
     {
         const __m128 most = _mm_castsi128_ps(_mm_set1_epi32(0x7F7FFFFF));
@@ -90,14 +103,14 @@ namespace cod5::vu1
         const __m128 on = _mm_castsi128_ps(_mm_set_epi32(dest & 1 ? -1 : 0, dest & 2 ? -1 : 0, dest & 4 ? -1 : 0, dest & 8 ? -1 : 0));
         _mm_storeu_ps(reinterpret_cast<float *>(d.u), _mm_or_ps(_mm_and_ps(on, r), _mm_andnot_ps(on, fastLoad(d))));
     }
-    inline void fast_add(Vec &d, const Vec &s, const Vec &t, uint32_t dest) { fastStore(d, fastRange(_mm_add_ps(fastLoad(s), fastLoad(t))), dest); }
-    inline void fast_sub(Vec &d, const Vec &s, const Vec &t, uint32_t dest) { fastStore(d, fastRange(_mm_sub_ps(fastLoad(s), fastLoad(t))), dest); }
-    inline void fast_mul(Vec &d, const Vec &s, const Vec &t, uint32_t dest) { fastStore(d, fastRange(_mm_mul_ps(fastLoad(s), fastLoad(t))), dest); }
-    inline void fast_madd(Vec &d, const Vec &a, const Vec &s, const Vec &t, uint32_t dest)
+    template <class T> inline void fast_add(Vec &d, const Vec &s, const T &t, uint32_t dest) { fastStore(d, fastRange(_mm_add_ps(fastLoad(s), fastLoad(t))), dest); }
+    template <class T> inline void fast_sub(Vec &d, const Vec &s, const T &t, uint32_t dest) { fastStore(d, fastRange(_mm_sub_ps(fastLoad(s), fastLoad(t))), dest); }
+    template <class T> inline void fast_mul(Vec &d, const Vec &s, const T &t, uint32_t dest) { fastStore(d, fastRange(_mm_mul_ps(fastLoad(s), fastLoad(t))), dest); }
+    template <class T> inline void fast_madd(Vec &d, const Vec &a, const Vec &s, const T &t, uint32_t dest)
     {
         fastStore(d, fastRange(_mm_add_ps(fastLoad(a), fastRange(_mm_mul_ps(fastLoad(s), fastLoad(t))))), dest);
     }
-    inline void fast_msub(Vec &d, const Vec &a, const Vec &s, const Vec &t, uint32_t dest)
+    template <class T> inline void fast_msub(Vec &d, const Vec &a, const Vec &s, const T &t, uint32_t dest)
     {
         fastStore(d, fastRange(_mm_sub_ps(fastLoad(a), fastRange(_mm_mul_ps(fastLoad(s), fastLoad(t))))), dest);
     }

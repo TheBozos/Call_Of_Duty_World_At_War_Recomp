@@ -524,6 +524,9 @@ def emit_program(name, mem, labels, lines, full=None):
             for b in p.ubody:
                 if pc not in exact:
                     b = convert.sub(lambda m: f"fast_{m.group(1)}(", fast.sub(lambda m: f"fast_{m.group(1)}(", b))
+                    if re.search(r"\bfast_(?:add|sub|mul|madd|msub)\(", b):  # broadcasts in a register (cod5_vu1.h Bc)
+                        b = re.sub(r"\bbc\((vf\[\d+\]|acc), (\d)\)", r"fastBc<\2>(\1)", b)
+                        b = re.sub(r"\bbroadcast\(", "fastBroadcast(", b)
                     if track_flags:
                         m = sign_op.search(b)
                         if m and pc in flag_sets:
