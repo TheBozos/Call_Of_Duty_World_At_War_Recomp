@@ -338,6 +338,10 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
 - **XGKICK copied once** (runtime/cod5_vu1.cpp `sendPacket`, cod5_gs.cpp `vu1Packet`): a kick's packets were gathered a
   qword at a time into a vector, then copied into the GS stage's block; they are one run of VU memory (wrapping at its
   end), now counted and copied straight into the block. 3% to 4% less wall time side by side.
+- Where it stands: in a window (`--hidden` to frame 14500) level 1 holds the console's rate, 60 game frames/s (30
+  pictures/s on the farm, 60 after game frame ~10900), every 2-second window between 59 and 60; `--hidden` is held to
+  that rate, so it no longer measures speed-ups: compare headless runs side by side (bench/pair2.ps1). Headless, per
+  1000 frames: VIF1/VU1 busy ~8.3 s, GS ~9.8 s.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
   frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
   through the programs' own writes too, not only UNPACK's).

@@ -37,7 +37,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Movies (logos, attract, level intros) | ✅ played natively (FFmpeg) with their sound in the window; Start or Cross skips; headless runs skip them |
 | Sound and music | ✅ menu music, level 1 sound and the movies' soundtracks (recorded with `--wav` and checked by ear) |
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
-| Level 1 loads and runs, HUD and tutorial text | ✅ (about 57 game frames/s on the farm on the test machine, the console's 30 passed: VU1 and the GS drawing on threads of their own, the frame limiter's wait skipped) |
+| Level 1 loads and runs, HUD and tutorial text | ✅ (full speed on the farm on the test machine: the console's 60 game frames/s held in the window, with VU1 and the GS drawing on threads of their own) |
 | 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows; the end-of-frame glow is left out |
 | Gameplay | ⏳ |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable, held back by the frame rate |
