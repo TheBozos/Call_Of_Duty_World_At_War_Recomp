@@ -328,6 +328,9 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
   end and the audio provider) and the least time. The same run (hashes identical); about 99.7% of the passes skipped.
   Side by side headless: 30% less wall time, 20% less CPU; `--hidden` to frame 13500: 56.8 game frames/s (34.3 for the
   build before, the same moment). `COD5_WAIT_LOOP=1` runs every pass; `COD5_TRACE_WAIT=1` counts them.
+- **UNPACK without divides** (runtime/cod5_vu1.cpp `unpackStraightAs`): each vector's place was `k / WL`, `k % WL`
+  (a 32-bit divide each, the most of the VIF's own time once VU1 was the bottleneck); now counted, and the common form
+  a template per field size and count. 3% to 4% less wall time side by side.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
   frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
   through the programs' own writes too, not only UNPACK's).

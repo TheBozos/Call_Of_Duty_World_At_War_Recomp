@@ -250,6 +250,60 @@ namespace cod5::vu1
             g_ctx.vu0_vf[0].u[3] = 0x3F800000u;
         }
 
+        // The common unpack's vectors (unpack's fast path): VL 0..2 (32, 16, 8-bit fields), VN + 1 fields given (the rest
+        // repeated), a skipping write (CL >= WL). Each vector's place counted (no divide per vector, the costliest part of
+        // the VIF's time with the unpacks the frame has).
+        template <uint32_t VL, uint32_t VN>
+        void unpackStraightAs(bool usn, const uint8_t *bytes, uint32_t n, uint32_t addr, uint32_t cl, uint32_t wl)
+        {
+            constexpr uint32_t fields = VN + 1;
+            constexpr uint32_t pick[4] = {VN == 0 ? 0u : 0u, VN == 0 ? 0u : 1u % fields, VN == 0 ? 0u : 2u <= VN ? 2u : 2u % fields,
+                                          VN == 0 ? 0u : 3u <= VN ? 3u : 3u % fields};
+            uint8_t *mem = g_vu.mem.data();
+            uint32_t cycle = 0, qword = addr;
+            const uint32_t skip = cl - wl + 1;
+            for (uint32_t k = 0; k < n; ++k)
+            {
+                const size_t first = static_cast<size_t>(k) * fields;
+                uint32_t out[4];
+                for (uint32_t f = 0; f < 4; ++f)
+                {
+                    const size_t at = first + pick[f];
+                    uint32_t v;
+                    if constexpr (VL == 0)
+                        std::memcpy(&v, bytes + at * 4, 4);
+                    else if constexpr (VL == 1)
+                    {
+                        uint16_t h;
+                        std::memcpy(&h, bytes + at * 2, 2);
+                        v = usn ? h : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(h)));
+                    }
+                    else
+                        v = usn ? bytes[at] : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(bytes[at])));
+                    out[f] = v;
+                }
+                std::memcpy(mem + (qword & 0x3ffu) * 16u, out, 16);
+                if (++cycle == wl)
+                {
+                    cycle = 0;
+                    qword += skip;
+                }
+                else
+                    ++qword;
+            }
+        }
+
+        void unpackStraight(uint32_t vn, uint32_t vl, bool usn, const uint8_t *bytes, uint32_t n, uint32_t addr, uint32_t cl,
+                            uint32_t wl)
+        {
+            using Fn = void (*)(bool, const uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t);
+            static constexpr Fn table[3][4] = {
+                {unpackStraightAs<0, 0>, unpackStraightAs<0, 1>, unpackStraightAs<0, 2>, unpackStraightAs<0, 3>},
+                {unpackStraightAs<1, 0>, unpackStraightAs<1, 1>, unpackStraightAs<1, 2>, unpackStraightAs<1, 3>},
+                {unpackStraightAs<2, 0>, unpackStraightAs<2, 1>, unpackStraightAs<2, 2>, unpackStraightAs<2, 3>}};
+            table[vl][vn](usn, bytes, n, addr, cl, wl);
+        }
+
         // UNPACK (cmd 0x60..0x7f): num vectors written from the data at w[i], CYCLE's skipping / filling write, MODE,
         // MASK (the m bit), USN, FLG (TOPS added). Returns the words of data used.
         size_t unpack(uint32_t cmd, uint32_t num, uint32_t imm, const uint32_t *data, size_t words)
@@ -285,30 +339,7 @@ namespace cod5::vu1
             // fields copied straight, the rest repeated as the general path does.
             if (vl != 3 && !masked && g_vu.mode == 0 && wl <= cl && used <= words)
             {
-                const uint8_t *bytes = reinterpret_cast<const uint8_t *>(data);
-                for (uint32_t k = 0; k < n; ++k)
-                {
-                    const uint32_t qword = addr + (k / wl) * cl + k % wl;
-                    const size_t first = static_cast<size_t>(k) * fields;
-                    uint32_t out[4];
-                    for (uint32_t f = 0; f < 4; ++f)
-                    {
-                        const size_t at = first + (vn == 0 ? 0u : f <= vn ? f : f % fields);
-                        uint32_t v;
-                        if (vl == 0)
-                            std::memcpy(&v, bytes + at * 4, 4);
-                        else if (vl == 1)
-                        {
-                            uint16_t h;
-                            std::memcpy(&h, bytes + at * 2, 2);
-                            v = usn ? h : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(h)));
-                        }
-                        else
-                            v = usn ? bytes[at] : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(bytes[at])));
-                        out[f] = v;
-                    }
-                    std::memcpy(g_vu.mem.data() + (qword & 0x3ffu) * 16u, out, 16);
-                }
+                unpackStraight(vn, vl, usn, reinterpret_cast<const uint8_t *>(data), n, addr, cl, wl);
                 return used;
             }
             uint32_t vector = 0;
@@ -326,10 +357,9 @@ namespace cod5::vu1
                     v |= ~((1u << bitsPerField) - 1u);
                 return v;
             };
-            for (uint32_t k = 0; k < n; ++k)
+            uint32_t cycle = 0, qword = addr; // (k % wl; and addr + (k / wl) * cl + k % wl, or addr + k)
+            for (uint32_t k = 0; k < n; ++k, qword += wl <= cl && cycle == wl - 1 ? cl - wl + 1 : 1, cycle = cycle == wl - 1 ? 0 : cycle + 1)
             {
-                const uint32_t cycle = k % wl;
-                const uint32_t qword = wl <= cl ? addr + (k / wl) * cl + cycle : addr + k;
                 const bool fill = wl > cl && cycle >= cl;
                 uint32_t value[4] = {};
                 if (!fill)
