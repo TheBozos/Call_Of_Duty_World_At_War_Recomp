@@ -261,7 +261,8 @@ Found and fixed on the way:
   read in that range dropped the sky (the blue sky at block 0x3000), grass and more: only 32/24/16-bit reads there
   are the glow's. Found with `COD5_VU1_TRACE_CALL=<n>` (a VU1 call traced pair by pair, its kicks and packets) and
   `COD5_GS_CALL=<n>` (that call's vertices, triangles and skipped batches); the draw dump gives each draw's call.
-- **The glow chain is a GS memory trick, so it is left out**: with `COD5_GLOW_KEEP=1` (its draws kept, for the dump)
+- **The glow chain is a GS memory trick, so it was left out** (now drawn: "The end of frame's blur and glow" below;
+  `COD5_GLOW_KEEP` is gone): with `COD5_GLOW_KEEP=1` (its draws kept, for the dump)
   the chain at the frame's end:
   - draws FBP 0x150 at widths 8, 4 and 2, as 32- and 16-bit (a 16-bit copy 896 lines tall: the same memory
     reinterpreted);
@@ -273,8 +274,8 @@ Found and fixed on the way:
 
 State now: level 1 loads and runs (~30 frames/s offscreen on the shared machine). The opening cutscene (a daytime
 training camp: soldiers, a jeep, buildings, trees, grass, sky, shadows) and the first in-game views draw whole; the
-view turns with the right stick (pad script `RRIGHT`, `RUP`...). Still missing: the glow (FBP 0x150..0x1bf past the
-distance blur, left out: "The end of frame's blur and glow" below); the sky box's edges may show.
+view turns with the right stick (pad script `RRIGHT`, `RUP`...). The end of frame's distance blur and glow are drawn
+("The end of frame's blur and glow" below); the sky box's edges may show.
 
 ## Speed
 
@@ -400,7 +401,7 @@ RAM through PINE after S seconds; PINE reads VU memory as zeros).
 
 ### The end of frame's blur and glow
 
-The farm in play is ~12 levels darker than PCSX2's (mean 130 / 119 / 101 against 142 / 131 / 113). The difference is
+The farm in play was ~12 levels darker than PCSX2's (mean 130 / 119 / 101 against 142 / 131 / 113). The difference was
 the chain Asura draws after the scene (frame 5500 of `route_l1_nopress`, draws 981 - 1010, decoded with the GS's
 registers and vertices of each draw and a simulation of the GS memory in Python):
 
@@ -409,17 +410,34 @@ registers and vertices of each draw and a simulation of the GS memory in Python)
   the frame (Cs - Cd) x 0x26 + Cd where the Z test passes against z 8868: the far pixels only. Plain 32-bit draws:
   now drawn, FBP 0x150 (0x160 in the opening cutscene) at FBW 8 / PSMCT32 a render target, its reads bilinear as
   TEX1 says. The sky and the far trees soften as in PCSX2; the rest is unchanged.
-- **Glow** (988 - 1009), still left out: the frame at half size x 0x8c into FBP 0x188 (256 x 224), blurred, then its
-  luma through a palette: the same memory written as PSMCT16 with an 8-pixel shift and read as PSMT8 per page and
-  PSMT8H, which works out (checked pixel for pixel against the simulation) to
+- **Glow** (988 - 1009): the frame at half size x 0x8c into FBP 0x188 (256 x 224), blurred, then its luma through a
+  palette: the same memory written as PSMCT16 with an 8-pixel shift and read as PSMT8 per page and PSMT8H, which works
+  out (checked pixel for pixel against the simulation) to
   `L = min(255, min(255, R x 0x26 / 128 + B x 14 / 128) + G x 0x4c / 128)`, then `curve(L)` (the CLUT at block
   0x3c00: 0 up to 95, then rising to 255 like a power of 2.4), on half the pixels of each 64 x 32 page in a fixed
-  pattern (the rest 0). Then a pyramid down to 16 x 14, each level blurred and added back up at half weight, and the
-  result added over the frame x 0x17 (blend 0,2,2,1).
+  pattern (the rest 0). Then a pyramid down to 16 x 14 (FBP 0x16c, 0x188, 0x1a4 at FBW 4, 2, 1), each level blurred
+  and added back up at half weight, and the result added over the frame x 0x17 (blend 0,2,2,1).
 
-The GS memory trick itself cannot be drawn with images per FBP, but its result is a plain function of the pixels. A
-renderer pass for it needs what BozoEngine's materials lack: a weighted sum of the channels into one (the luma) and
-a 256-entry lookup on it. ColourLevels (gain, low, high per channel) is linear and per channel.
+The GS memory trick cannot be drawn with images per FBP, but its result is a plain function of the pixels, and
+BozoEngine has that function since 0.7.6 (`ImageProcessing::paletteSource`, made for Steambot Chronicles' colour
+grading: a 256-entry palette looked up by an image's luminance, weights in 128ths, the GS's floors and clamp). The
+port moved from 0.7.5 to 0.7.18 for it (menus, cutscene and farm the same pixel for pixel on the new engine) and draws
+the glow (runtime/cod5_gs.cpp, `glowLookup`):
+- the trick's draws (the base's 0x1c pages at another width or format) are left out; at its last one (the pages read
+  as PSMT8H into FBP 0x188), the half frame is copied to image 7 (kept for it: a palette source is image 1..7, and the
+  lookup reads it at the pixel it draws), the CLUT drawn as a 256 x 1 palette over FBP 0x188 by that copy's luminance
+  (weights 38, 76, 14), then the pattern as Cd x As over a 16 x 4 tile;
+- every other draw of the chain is a plain 32-bit draw: render targets as usual. The chain's FBPs are keyed from its
+  base, so the cutscene's (base 0x160) and play's share images; its blurs and resizes sample as TEX1 says (bilinear).
+- The glow vanished after ~11300 frames in a window, never headless: while the game alternates display buffers, a
+  frame is held until the next publish, which takes the draws still made into the held buffer. The publish can fall
+  inside the chain, and the tail stopped at the first draw into a render target, so the glow's add (the frame's last
+  draw into its buffer, after the pyramid's) went into the next frame and was drawn over. The tail now runs to the last
+  draw into the held buffer before the first into the other one.
+
+Against PCSX2 (`docs/pcsx2_glow.png`: PCSX2, the port before, after), the farm in play: mean 141 / 129 / 110 (130 /
+119 / 101 before; PCSX2 142 / 131 / 113), the median difference per picture over the route's pictures 11.8 -> 8.0 / 255
+(the cutscene's 8.6 -> 8.3). The window holds 30 game frames/s there as before.
 
 ## Stages
 

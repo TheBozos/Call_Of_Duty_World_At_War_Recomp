@@ -71,6 +71,8 @@ namespace cod5::gs
             bool toTarget = false;
             float targetW = 512, targetH = 448;
             float uvScale[2] = {1, 1};
+            // The batch is the glow's palette lookup (glowLookup): the half frame's image, copied to kGlowLuma before it (0: not).
+            uint8_t lookupSource = 0;
             // The batch scales the frame so far (Cd x As / Cd x FIX with a factor above 1): drawn as the frame sampled and
             // modulated (0 when not).
             uint32_t frameScale = 0;
@@ -132,6 +134,8 @@ namespace cod5::gs
             return s;
         }
 
+        constexpr uint8_t kGlowLuma = 7; // the glow's half frame copied for the lookup (a palette source is image 1..7)
+
         void flush()
         {
             Gs &gs = g_gs;
@@ -153,6 +157,63 @@ namespace cod5::gs
                     g_pending.push_back(std::move(d));
                     g_pending.push_back(std::move(z));
                 }
+                else if (gs.lookupSource)
+                {
+                    // The glow's palette lookup reads its luma from another image at the same pixel: the half frame
+                    // copied to kGlowLuma first, pixel for pixel. Then the lookup, then Asura's pattern: its 8-bit pass
+                    // reads the luma back on half of each page's pixels only (rows 0, 1 of every 4: x 0..7 of every 16;
+                    // rows 2, 3: x 4..7 of every 8), the rest index 0 (the curve's 0). Drawn as Cd x As over a 16 x 4
+                    // tile, its alpha 0x80 or 0.
+                    static const auto pattern = [] {
+                        auto t = std::make_shared<bozo::render::Texture>();
+                        t->width = 16;
+                        t->height = 4;
+                        t->rgba.resize(64);
+                        for (uint32_t y = 0; y < 4; ++y)
+                            for (uint32_t x = 0; x < 16; ++x)
+                                t->rgba[y * 16 + x] = (y < 2 ? x < 8 : (x & 7u) >= 4) ? 0x80000000u : 0u;
+                        t->key = 0x636f64356d61736bull; // (a key of its own)
+                        t->asset = true;
+                        t->version = 1;
+                        return std::shared_ptr<const bozo::render::Texture>(t);
+                    }();
+                    PendingDraw copy = d;
+                    copy.texture = nullptr;
+                    Material &cm = copy.material;
+                    cm.imageProcessing = nullptr;
+                    cm.fromFrame = 1;
+                    cm.source = gs.lookupSource;
+                    cm.target = kGlowLuma;
+                    cm.textureFunction = Material::TextureFunction::Decal;
+                    cm.textureAlpha = true;
+                    cm.nearest = true;
+                    cm.gsBlend = false;
+                    cm.blend = Material::Blend::Opaque;
+                    cm.colourMask = 0xf;
+                    PendingDraw mask = d;
+                    mask.texture = pattern;
+                    Material &mm = mask.material;
+                    mm.imageProcessing = nullptr;
+                    mm.tex0 = pattern->key;
+                    mm.textureFunction = Material::TextureFunction::Decal;
+                    mm.textureAlpha = true;
+                    mm.nearest = true;
+                    mm.clampU = mm.clampV = false;
+                    mm.gsBlend = true;
+                    mm.blendA = 1; // Cd
+                    mm.blendB = 2; // 0
+                    mm.blendC = 0; // As
+                    mm.blendD = 2; // 0
+                    mm.colourMask = 7;
+                    for (Vertex &v : mask.vertices) // (the copy's UVs span the image: in tiles of 16 x 4 pixels)
+                    {
+                        v.u *= static_cast<float>(d.material.targetWidth) / 16.0f;
+                        v.v *= static_cast<float>(d.material.targetHeight) / 4.0f;
+                    }
+                    g_pending.push_back(std::move(copy));
+                    g_pending.push_back(std::move(d));
+                    g_pending.push_back(std::move(mask));
+                }
                 else
                     g_pending.push_back(std::move(d));
                 ++gs.batches;
@@ -162,43 +223,58 @@ namespace cod5::gs
         }
 
         // Render targets: every frame buffer but the display's (FBP 0) is one of the renderer's auxiliary images, by its
-        // FBP (1..7, then 9..15; 8 is the previous frame), sized by its FBW and its context's SCISSOR when first drawn.
+        // FBP (1..6, then 9..15; 7 is the glow's luma, 8 the previous frame), sized by its FBW and its context's SCISSOR
+        // when first drawn.
         struct Target
         {
             uint8_t image = 0;
             uint16_t width = 0, height = 0;
         };
-        std::map<uint32_t, Target> g_targets; // by FBP
+        std::map<uint32_t, Target> g_targets; // by FBP (the end-of-frame chain's from its base: targetKey)
         // Asura's end-of-frame chain in a level (docs/RECOMP_NOTES.md, "The end of frame's blur and glow"), in the 512 x 448
-        // buffer after the display's (FBP 0x150 in play, 0x160 in the opening cutscene; up to 0x70 pages on):
-        //   - a distance blur: the frame copied in at FBW 8, blurred there at full, half and quarter size, and laid over the
-        //     frame's far pixels (depth tested). Plain 32-bit draws at FBW 8: render targets like any other;
-        //   - a glow: the frame at half size, its luma through a palette curve by reading the buffer as 16-bit and 8-bit
-        //     (PSMCT16 with an 8-pixel shift, PSMT8 per page, PSMT8H), a blur pyramid, added over the frame. Its pixels
-        //     only line up with the GS's memory layout, which separate images per FBP do not model: left out (every draw
-        //     and read there at another width or format, and FBW 8 / PSMCT32 ones past the blur).
-        bool glowChain(uint32_t fbp) { static const bool keep = std::getenv("COD5_GLOW_KEEP") != nullptr; return !keep && fbp >= 0x150u && fbp < 0x1c0u; }
+        // buffer after the display's, its base FBP 0x150 in play, 0x160 in the opening cutscene (0x70 pages from there):
+        //   - a distance blur: the frame copied to the base at FBW 8, blurred there at full, half and quarter size, and laid
+        //     over the frame's far pixels (depth tested). Plain 32-bit draws: render targets like any other;
+        //   - a glow: the frame at half size in base + 0x38 (FBW 4), blurred; its luma through a palette curve, which Asura
+        //     gets by drawing the base's pages as 16-bit and 8-bit (PSMCT16 with an 8-pixel shift, PSMT8 per page) and
+        //     reading them back as PSMT8H: tricks of the GS's memory layout, which images per FBP do not model. Drawn
+        //     instead as the renderer's palette lookup by luminance into base + 0x38 (glowLookup), the same numbers. Then a
+        //     blur pyramid (base + 0x1c, + 0x38, + 0x54 at FBW 4, 2, 1) added over the frame: plain 32-bit draws again.
+        // The base is the distance blur's FBP; the tricks' draws and reads (base .. base + 0x1b but the blur's) are left out.
+        uint32_t g_glowBase = 0x150u;
         // The distance blur's buffer: the chain's base at FBW 8 as PSMCT32.
         bool distanceBlur(uint32_t fbp, uint32_t bw, uint32_t psm) { return (fbp == 0x150u || fbp == 0x160u) && bw == 8u && psm == 0u; }
+        // The glow's trick pages: the chain's base and the 0x1b pages after it (its luma's 16- and 8-bit passes).
+        bool glowTrick(uint32_t fbp) { return fbp >= g_glowBase && fbp < g_glowBase + 0x1cu; }
+        // A buffer of the chain (base .. base + 0x6f).
+        bool glowChain(uint32_t fbp) { return fbp >= g_glowBase && fbp < g_glowBase + 0x70u; }
+        // A target's key: the chain's buffers from 0x150 whatever its base (one set of images for the cutscene and play).
+        uint32_t targetKey(uint32_t fbp) { return glowChain(fbp) ? fbp - g_glowBase + 0x150u : fbp; }
+        // The glow's palette pass: the trick pages read as PSMT8H into base + 0x38 (the half frame, FBW 4).
+        bool glowLookup(uint64_t tex0, uint64_t frame)
+        {
+            return ((tex0 >> 20) & 0x3fu) == 0x1bu && (tex0 & 0x3fffu) == g_glowBase * 32u &&
+                   (frame & 0x1ffu) == g_glowBase + 0x38u && ((frame >> 16) & 0x3fu) == 4u && ((frame >> 24) & 0x3fu) == 0u;
+        }
         // Asura's two display buffers: it draws a frame into FBP 0, the next into FBP 0x70 (512 x 448 x 32 bits = 0x70
         // pages further) and flips between them. Both are the renderer's frame; a texture at either address is the frame.
         bool displayBuffer(uint32_t fbp) { return fbp == 0u || fbp == 0x70u; }
         Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
         {
-            auto found = g_targets.find(fbp);
+            auto found = g_targets.find(targetKey(fbp));
             if (found != g_targets.end())
                 return &found->second;
             const size_t n = g_targets.size();
-            if (n >= 14)
+            if (n >= 13)
                 return nullptr;
             Target t;
-            t.image = static_cast<uint8_t>(n < 7 ? n + 1 : n + 2);
+            t.image = static_cast<uint8_t>(n < 6 ? n + 1 : n + 3);
             const uint32_t fbw = static_cast<uint32_t>(frame >> 16) & 0x3fu;
             t.width = static_cast<uint16_t>(std::max(64u, fbw * 64u));
             t.height = static_cast<uint16_t>(std::min<uint32_t>(((scissor >> 48) & 0x7ffu) + 1u, 1024u));
             if (trace())
                 std::printf("[cod5:gs] render target FBP %#x: image %u, %ux%u\n", fbp, t.image, t.width, t.height);
-            return &g_targets.emplace(fbp, t).first->second;
+            return &g_targets.emplace(targetKey(fbp), t).first->second;
         }
 
         // The material from the GS registers of the primitive's context.
@@ -217,6 +293,10 @@ namespace cod5::gs
             gs.skip = false;
             gs.zPass = false;
             gs.uvScale[0] = gs.uvScale[1] = 1.0f;
+            gs.lookupSource = 0;
+            if (const uint64_t f = gs.frame[c]; distanceBlur(static_cast<uint32_t>(f & 0x1ffu), static_cast<uint32_t>(f >> 16) & 0x3fu,
+                                                             static_cast<uint32_t>(f >> 24) & 0x3fu))
+                g_glowBase = static_cast<uint32_t>(f & 0x1ffu); // (the end-of-frame chain's base: its first draw)
             Material m;
             const bool tme = (attr >> 4) & 1, fge = (attr >> 5) & 1, abe = (attr >> 6) & 1;
             m.textured = tme;
@@ -246,12 +326,34 @@ namespace cod5::gs
                     gs.uvScale[1] = th / sc.height;
                     sampled = true;
                 }
-                else if (glowChain(tbp / 32u) && ((tex0 >> 20) & 0x3fu) <= 2u &&
+                else if (glowLookup(tex0, gs.frame[c]))
+                {
+                    // The glow's palette pass: the half frame's luma (copied to kGlowLuma first, flush) through the CLUT's
+                    // 256 entries, R x 0x26 + G x 0x4c + B x 0x0e in 128ths as Asura's 16-bit pass weighs them.
+                    static const auto lookup = [] {
+                        auto p = std::make_shared<Material::ImageProcessing>();
+                        p->paletteSource = kGlowLuma;
+                        p->paletteWeights = {38, 76, 14};
+                        return std::shared_ptr<const Material::ImageProcessing>(p);
+                    }();
+                    gs.texture = cod5::tex::paletteRow(tex0);
+                    if (const auto found = g_targets.find(targetKey(g_glowBase + 0x38u)); found != g_targets.end() && gs.texture)
+                    {
+                        m.imageProcessing = lookup;
+                        m.textureFunction = Material::TextureFunction::Decal;
+                        gs.lookupSource = found->second.image;
+                        gs.uvScale[0] = tw / found->second.width; // (the copy's: the half frame pixel for pixel)
+                        gs.uvScale[1] = th / found->second.height;
+                    }
+                    else
+                        gs.skip = true;
+                }
+                else if (glowTrick(tbp / 32u) && ((tex0 >> 20) & 0x3fu) <= 2u &&
                          !((tbp & 31u) == 0 && distanceBlur(tbp / 32u, static_cast<uint32_t>(tex0 >> 14) & 0x3fu, static_cast<uint32_t>(tex0 >> 20) & 0x3fu)))
-                    gs.skip = true; // (the glow chain's buffers, and reads at offsets inside them: 32/24/16-bit. Its
-                                    // memory overlaps the 4- and 8-bit textures at block 0x3000 on, read as textures.)
-                else if ((tbp & 31u) == 0)
-                    if (const auto found = g_targets.find(tbp / 32u); found != g_targets.end())
+                    gs.skip = true; // (the glow's trick pages, and reads at offsets inside them: 32/24/16-bit. The
+                                    // chain's memory overlaps the 4- and 8-bit textures at block 0x3000 on, read as textures.)
+                else if ((tbp & 31u) == 0 && !(glowChain(tbp / 32u) && ((tex0 >> 20) & 0x3fu) > 2u))
+                    if (const auto found = g_targets.find(targetKey(tbp / 32u)); found != g_targets.end())
                     {
                         m.fromFrame = 1;
                         m.source = found->second.image;
@@ -260,11 +362,12 @@ namespace cod5::gs
                         sampled = true;
                     }
                 if (sampled)
-                    // (the GS reads a target's pixels as texels; the distance blur's steps sample between them, TEX1
-                    // MMAG bilinear)
-                    m.nearest = !(m.source != 0 && distanceBlur(tbp / 32u, static_cast<uint32_t>(tex0 >> 14) & 0x3fu,
-                                                                static_cast<uint32_t>(tex0 >> 20) & 0x3fu) &&
+                    // (the GS reads a target's pixels as texels; the end-of-frame chain's blurs and resizes sample between
+                    // them, TEX1 MMAG bilinear)
+                    m.nearest = !((glowChain(tbp / 32u) || glowChain(static_cast<uint32_t>(gs.frame[c] & 0x1ffu))) &&
                                   ((gs.tex1[c] >> 5) & 1u) != 0);
+                else if (gs.lookupSource)
+                    m.nearest = true;
                 else
                 {
                     gs.texture = cod5::tex::fromTex0(tex0);
@@ -361,7 +464,7 @@ namespace cod5::gs
             gs.toTarget = false;
             if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); !displayBuffer(fbp))
             {
-                if (glowChain(fbp) && !distanceBlur(fbp, static_cast<uint32_t>(gs.frame[c] >> 16) & 0x3fu,
+                if (glowTrick(fbp) && !distanceBlur(fbp, static_cast<uint32_t>(gs.frame[c] >> 16) & 0x3fu,
                                                     static_cast<uint32_t>(gs.frame[c] >> 24) & 0x3fu))
                     gs.skip = true;
                 else if (Target *t = targetFor(fbp, gs.frame[c], gs.scissor[c]))
@@ -1161,10 +1264,13 @@ namespace cod5::gs
             g_shown.clear();
             if (alternating && !g_held.empty() && current != g_heldBuffer)
             {
-                // The held frame, with the draws at the start still into its buffer (its tail), is complete.
+                // The held frame, with the draws at the start still into its buffer (its tail), is complete. The tail
+                // runs to the last draw into the held buffer before the first into the current one: the end-of-frame
+                // chain's render-target draws can come before its last one (the glow's add, published after them).
                 size_t tail = 0;
-                while (tail < g_pending.size() && bufferOf(g_pending[tail]) == g_heldBuffer)
-                    ++tail;
+                for (size_t i = 0; i < g_pending.size() && bufferOf(g_pending[i]) != current; ++i)
+                    if (bufferOf(g_pending[i]) == g_heldBuffer)
+                        tail = i + 1;
                 g_shown = std::move(g_held);
                 for (size_t i = 0; i < tail; ++i)
                     g_shown.push_back(std::move(g_pending[i]));
@@ -1241,10 +1347,10 @@ namespace cod5::gs
                     }
                     const auto &v = d.vertices.front();
                     std::printf("[cod5:draw]  %3d: %4zu verts x %.1f..%.1f y %.1f..%.1f z %.0f rgba %08x uv %.3f,%.3f tex0 %016llx "
-                                "tme %d blend %d%d%d%d mask %x depth %d/%d clip %.0f,%.0f..%.0f,%.0f%s\n",
+                                "tme %d blend %d%d%d%d fix %02x mask %x depth %d/%d clip %.0f,%.0f..%.0f,%.0f%s\n",
                                 n, d.vertices.size(), x0, x1, y0, y1, v.z, v.rgba, v.u, v.v,
                                 (unsigned long long)d.material.tex0, d.material.textured, d.material.blendA, d.material.blendB,
-                                d.material.blendC, d.material.blendD, d.material.colourMask, d.material.depthTest,
+                                d.material.blendC, d.material.blendD, d.material.blendFix, d.material.colourMask, d.material.depthTest,
                                 d.material.depthWrite, d.clip[0], d.clip[1], d.clip[2], d.clip[3], d.texture ? "" : " (no texture)");
                     {
                         float f0 = 1e9f, f1 = -1e9f;

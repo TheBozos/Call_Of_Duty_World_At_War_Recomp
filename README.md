@@ -38,7 +38,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Sound and music | ✅ menu music, level 1 sound and the movies' soundtracks (recorded with `--wav` and checked by ear) |
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
 | Level 1 loads and runs, HUD and tutorial text | ✅ (about full speed on the farm on the test machine, in a window: VU1 and the GS drawing on threads of their own) |
-| 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows; the end-of-frame glow is left out |
+| 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows, with the end-of-frame distance blur and glow |
 | Gameplay | ⏳ |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable, held back by the frame rate |
 | Save states | ⏳ untested |

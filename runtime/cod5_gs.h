@@ -14,6 +14,8 @@
 namespace cod5::tex
 {
     std::shared_ptr<const bozo::render::Texture> fromTex0(uint64_t tex0);
+    // The 256 colours an 8-bit TEX0's palette holds as a 256 x 1 texture (entry i at x = i): a palette lookup's table.
+    std::shared_ptr<const bozo::render::Texture> paletteRow(uint64_t tex0);
     void upload(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, const uint8_t *texels, size_t bytes);
     bool copyLocal(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg);
     bool download(uint32_t sbp, uint32_t sbw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t *out,

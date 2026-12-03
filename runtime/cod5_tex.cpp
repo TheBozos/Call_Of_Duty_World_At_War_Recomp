@@ -767,6 +767,31 @@ namespace cod5::tex
         g_texclut = texclut;
     }
 
+    std::shared_ptr<const bozo::render::Texture> paletteRow(uint64_t tex0)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        const uint32_t psm = static_cast<uint32_t>(tex0 >> 20 & 0x3fu);
+        if (!isIndexed(psm) || bitsPerPixel(psm) != 8)
+            return nullptr;
+        uint32_t pal[256] = {};
+        uint64_t generation = 0, key = 0;
+        palette(true, (tex0 >> 55 & 1u) != 0, clutFormat(tex0), static_cast<uint32_t>(tex0 >> 37 & 0x3fffu),
+                static_cast<uint32_t>(tex0 >> 56 & 0x1fu), pal, generation, key);
+        static std::shared_ptr<bozo::render::Texture> last;
+        if (last && std::equal(pal, pal + 256, last->rgba.begin()))
+            return last;
+        auto t = std::make_shared<bozo::render::Texture>();
+        t->width = 256;
+        t->height = 1;
+        t->rgba.assign(pal, pal + 256);
+        t->key = bozo::hash::xxh64(pal, sizeof pal, 0x70616c526f77ull) ^ 0x7061000000000000ull;
+        t->asset = true;
+        static uint64_t version = 0;
+        t->version = ++version;
+        last = t;
+        return t;
+    }
+
     bool loadClut(uint64_t tex0)
     {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
