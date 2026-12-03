@@ -10,6 +10,7 @@
 // is the DMAC interrupt the game's handler waits for. sceGsSyncV publishes the frame. VU1 programs (MSCAL) are not run
 // yet: counted (COD5_GS_TRACE=1).
 #include "cod5_gs.h"
+#include "cod5_port.h"
 #include "cod5_vu1.h"
 #include "cod5_functions.h"
 
@@ -1396,6 +1397,7 @@ namespace cod5::gs
             func_0x259618(ram, ctx, rt);
             publish();
             bozo::port::frameEnd(rt, ctx);
+            cod5::waitFrameEnd(rt);
         }
     } // namespace
 

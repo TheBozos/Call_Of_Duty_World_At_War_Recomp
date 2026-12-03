@@ -155,6 +155,7 @@ namespace cod5
         libraries.audioProvider = [](uint64_t cycle)
         {
             traceRpc();
+            cod5::waitAudioAdvance(cycle);
             return sound->advanceTo(cycle);
         };
         libraries.sif.transfer = [](uint32_t address, const uint8_t *bytes, uint32_t count)

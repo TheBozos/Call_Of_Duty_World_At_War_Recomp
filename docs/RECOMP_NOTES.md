@@ -319,6 +319,15 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
   3% to 4% less time, side by side with the build before.
 - **LQ, SQ and MOVE whole** (runtime/cod5_vu1.h `fieldBlend`): written a field at a time, the register (or VU memory)
   was read whole just after, the same stall; now one 128-bit blend. 7% to 11% less wall time side by side.
+- **The frame limiter's wait** (runtime/cod5_wait.cpp): the game holds each frame to its least time on the EE clock,
+  yielding (GetThreadId, ReferThreadStatus, RotateThreadReadyQueue) in a loop until COP0 Count says the time has
+  passed; with VU1 and the GS on their own threads that loop was most of the game thread's time (96 cycles a pass,
+  three kernel calls each, the dispatcher leaving and re-entering the thread after every rotation). RotateThreadReadyQueue
+  is answered by the port; when the kernel picks the same thread again, the clock moves on by whole passes, stopping
+  short of the next event, the host's next stall advance of the sound (FreeHost's watchdog, mirrored from the frame's
+  end and the audio provider) and the least time. The same run (hashes identical); about 99.7% of the passes skipped.
+  Side by side headless: 30% less wall time, 20% less CPU; `--hidden` to frame 13500: 56.8 game frames/s (34.3 for the
+  build before, the same moment). `COD5_WAIT_LOOP=1` runs every pass; `COD5_TRACE_WAIT=1` counts them.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
   frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
   through the programs' own writes too, not only UNPACK's).

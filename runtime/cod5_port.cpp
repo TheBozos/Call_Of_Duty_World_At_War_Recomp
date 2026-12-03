@@ -76,6 +76,7 @@ namespace cod5
         cod5::installModuleLoads(r);
         cod5::installSif(r, libraries, rt);
         cod5::installVu0(r);
+        cod5::installWait(r);
         r.registerFunction(0x245590, movieDllLoad); // the movie DLL's load
         r.registerFunction(0x245450, moviePlay);    // Asura_PS2_FMV::Play
         r.registerFunction(0x427ae0, cdDiskReadyNew); // libcdvd 3.1's new sceCdDiskReady
