@@ -236,6 +236,15 @@ namespace cod5::vu1
                             (unsigned long long)io.cycles, g_vu.pc, io.top, io.itop, io.fault != ~0u ? " (stopped)" : "");
             if (io.fault != ~0u && g_reported.insert(0x1000000000000000ull | (uint64_t(io.fault) << 8) | (from & 0xff)).second)
                 std::fprintf(stderr, "[cod5:vu1] %s from 0x%x: no translation at 0x%x\n", p->name, from, io.fault);
+            if (io.slow != ~0u)
+            {
+                // A start or computed jump the tight translation lacks (recomp/cod5_vu1_entries.txt takes the starts).
+                static std::map<std::pair<const Program *, uint32_t>, uint64_t> slow;
+                const uint64_t n = ++slow[{p, io.slow}];
+                if (n == 1 || n == 1000 || n == 100000)
+                    std::fprintf(stderr, "[cod5:vu1] %s: 0x%x taken by the full translation (%llu times)\n", p->name, io.slow,
+                                 (unsigned long long)n);
+            }
             g_ctx.vi[0] = 0;
             g_ctx.vu0_vf[0].u[0] = g_ctx.vu0_vf[0].u[1] = g_ctx.vu0_vf[0].u[2] = 0;
             g_ctx.vu0_vf[0].u[3] = 0x3F800000u;

@@ -28,6 +28,9 @@ namespace cod5::vu1
         uint64_t cycles = 0;
         uint32_t fault = ~0u; // a pc the translation does not have
         bool trace = false; // COD5_VU1_TRACE_CALL: this call's pairs are traced (vu1TracePair)
+        // A start or computed jump the program's tight translation does not list: it went on in the full one
+        // (tools/cod5_vu1_gen.py, FAST).
+        uint32_t slow = ~0u;
     };
     // Each pair of a traced call: its pc, cycle, Q, and the registers changed since the last pair (cod5_vu1.cpp).
     void vu1TracePair(Vu1Io &io, R5900Context *ctx, uint32_t pc, uint32_t cycle, uint32_t q);

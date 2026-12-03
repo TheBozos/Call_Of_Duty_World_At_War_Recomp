@@ -21,6 +21,11 @@ import cod5_vu0_pairs as vu0  # noqa: E402
 CODE = (0x46d320, 0x480310)  # .vutext: the VU1 packets and their microprograms
 TEXT_BASE, TEXT_OFFSET = 0x100000, 0x80
 ALL_ENTRIES = True  # (Asura's MSCAL targets are computed at run time)
+# The hot programs also get a tight translation (<name>_fast): entered only at the starts known (address 0, the pairs
+# after an E bit, entries.txt) and jumping through vi only to subroutine returns, so a pair is no longer a place any
+# jump may land and the compiler keeps the cycle count, the pipes and Q in registers across pairs. Any other start or
+# computed jump goes on in the full translation (io.slow says where).
+FAST = {"vu1_473f3c", "vu1_47addc", "vu1_47123c", "vu1_46e2ec"}
 
 # The EFU: sub-op -> (name, latency in cycles, C++ expression of P's new bits from the source register).
 EFU = {
@@ -371,7 +376,7 @@ def flag_needs(pairs, finals, readers, kill, direct, window=12):
     return pipes, flags
 
 
-def emit_program(name, mem, labels, lines):
+def emit_program(name, mem, labels, lines, full=None):
     """One program as straight-line C++: a label per pair, jumps only at branches (after their delay slot), Q's and P's
     latencies checked where they are read. Programs that never read the MAC flags use the flag-free arithmetic
     (cod5_vu1.h, fast_*)."""
@@ -450,15 +455,29 @@ def emit_program(name, mem, labels, lines):
                      for b in q.lbody + q.ubody + q.commit)}
     pipes, flag_sets = flag_needs(pairs, finals, readers, kill, direct)
     lines += ["        switch (pc)", "        {"]
-    for e in entries:
+    for e in (sorted(base_entries) if full else entries):
         if e in pairs:
             lines.append(f"        case 0x{e:x}u: goto L_{e:x};")
-    lines += ["        default: io.fault = pc; return pc;", "        }"]
+    if full:
+        lines += [f"        default: io.slow = pc; return cod5_vu1_{full}(ctx, io, pc);", "        }"]
+    else:
+        lines += ["        default: io.fault = pc; return pc;", "        }"]
     if dynamic:
         lines += ["    dispatch:", "        switch (branchTo)", "        {"]
+        # (In the tight one: the subroutine returns, and the starts listed: Asura's jump tables land on those.)
+        returns = {pc + 16 for pc, p in pairs.items() if getattr(p, "returns", False)}
         for pc in sorted(pairs):
-            lines.append(f"        case 0x{pc:x}u: goto L_{pc:x};")
-        lines += ["        default: io.fault = branchTo; next = branchTo; goto finish;", "        }"]
+            if not full or pc in returns or pc in base_entries:
+                lines.append(f"        case 0x{pc:x}u: goto L_{pc:x};")
+        if full:
+            # (Q and P as they would be at the end; the flag pipes start again from the flags.)
+            lines += ["        default:", "            if (qWaiting) q = qPending;", "            ctx->vu0_q_bits = q;"]
+            if uses_p:
+                lines += ["            if (pWaiting) pBits = pPending;", "            ctx->vu0_p_bits = pBits;"]
+            lines += ["            io.cycles += cycle; io.slow = branchTo;",
+                      f"            return cod5_vu1_{full}(ctx, io, branchTo);", "        }"]
+        else:
+            lines += ["        default: io.fault = branchTo; next = branchTo; goto finish;", "        }"]
     commit_in_upper = lambda c: c.startswith("acc") or "= u;" in c or c.startswith("ctx->vu0_clip_flags")
     order = sorted(pairs)
     for k, pc in enumerate(order):
@@ -589,6 +608,8 @@ def main():
         try:
             body = []
             emit_program(name, mem, entries, body)
+            if name in FAST:
+                emit_program(f"{name}_fast", mem, entries, body, full=name)
         except ValueError as e:
             refused.append(f"{name}: {e}")
             continue
@@ -600,7 +621,7 @@ def main():
         for k in range(0, len(words), 8):
             lines.append("        " + " ".join(f"0x{w:08x}u," for w in words[k:k + 8]))
         lines += ["    };", ""]
-        table.append(f"        {{{max(mem) + 1}u, 0x{program_hash(mem):016x}ull, \"{name}\", cod5_vu1_{name}, words_{name}}},")
+        table.append(f"        {{{max(mem) + 1}u, 0x{program_hash(mem):016x}ull, \"{name}\", cod5_vu1_{name}{'_fast' if name in FAST else ''}, words_{name}}},")
     for r in refused:
         print(f"cod5_vu1_gen: not translated: {r}", file=sys.stderr)
     lines += ["    const Program kPrograms[] = {"] + table + ["    };",
