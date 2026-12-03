@@ -246,4 +246,6 @@ namespace cod5::vu1
     void frameStats(uint64_t &calls, uint64_t &kicks, uint64_t &unknown);
     // VU1's and VIF1's state in save states.
     void state(bozo::state::Archive &a);
+    // VU1's data memory (16 KB) written to a file (COD5_DUMP_VU1: at the run's end, beside --dump-ram).
+    void dumpMemory(const char *path);
 } // namespace cod5::vu1

@@ -23,6 +23,8 @@ Tools:
   changes once a game frame). Run beside `pcsx2_route.py`.
 - `compare.py PCSX2_DIR NATIVE_DIR OUT.png`: pairs each PCSX2 capture with the port's nearest by picture, PCSX2 | port |
   difference, with the mean difference (0..255).
+- `pcsx2_dump.py OUT.bin --after S`: PCSX2's EE RAM (32 MB) through PINE after S seconds, to compare with the port's
+  `--dump-ram` (run beside `pcsx2_route.py`). PINE reads VU memory as zeros; the port's VU1 memory: `COD5_DUMP_VU1`.
 - `pcsx2_capture.py`, `pad_script.py`: plain captures and pad scripts (the port's `--pad-script` form).
 
 The route to level 1 (the port's `--capture-dir` pictures, one step a line):

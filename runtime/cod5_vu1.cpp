@@ -526,4 +526,12 @@ namespace cod5::vu1
         if (a.loading())
             g_byEntryGeneration = 0;
     }
+    void dumpMemory(const char *path)
+    {
+        if (FILE *f = std::fopen(path, "wb"))
+        {
+            std::fwrite(g_vu.mem.data(), 1, g_vu.mem.size(), f);
+            std::fclose(f);
+        }
+    }
 } // namespace cod5::vu1

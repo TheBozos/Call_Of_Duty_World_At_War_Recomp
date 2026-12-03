@@ -9,6 +9,7 @@
 #include "cod5_crash.h"
 #include "cod5_gs.h"
 #include "cod5_functions.h"
+#include "cod5_vu1.h"
 #include "cod5_port.h"
 #include <algorithm>
 #include <chrono>
@@ -512,6 +513,8 @@ int main(int argc, char **argv)
             return 1;
         }
         cod5::gs::shutdown();
+        if (const char *vu1 = std::getenv("COD5_DUMP_VU1"))
+            cod5::vu1::dumpMemory(vu1);
         if (!dumpRam.empty())
             if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
             {

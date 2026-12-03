@@ -370,8 +370,33 @@ game frames counted through PINE (`pcsx2_rate.py`), against the port's `--hidden
   PCSX2 at 1x, softer).
 - **The intro movie** (Pearl Harbor, the globe, the enlistment) plays in PCSX2 after Select Difficulty; the port's
   `--hidden` and headless runs skip movies by design (`COD5_MOVIES`), the window plays it.
-- **The farm in play**: the same scene; the port's camera stood a little nearer the farmhouse after the cutscene (no
-  input on either), the sky ~4% darker, the ground the same colour.
+- **The farm in play**: the same scene, the sky ~4% darker, the ground the same colour. The port's world was stretched
+  upright (x1.3 against PCSX2's, the width the same), which first looked like a camera nearer the farmhouse: fixed,
+  below.
+
+### The world stretched upright: VU0's sine
+
+The farm's 3D fitted to PCSX2's picture at x 1.0, y 1.31; the menus, HUD and cutscene matched. The view-projection
+matrix (the table at 0x58ae90, written by the VU0 matrix multiply 0x426950 for 0x264c80, `proj (0x592d00) x view
+(0x591c40)`) had PCSX2's cosine terms but its sine terms x0.776: sin -0.754 for -0.971, a view that is no rotation (its
+rows 0.79 long), so the world's x and z shrank and the picture's y with them, upright.
+
+The game's sine and cosine (0x2412d8, 0x241318) are VU0's microprogram at 0x210 (vf2.x = sin, vf2.y = cos). It takes
+the angle in turns, t = a * -1/(2 pi), to an integer the float way: `msuba ACC = t - 1.5 * 2^23` (pair 0x248), then
+`madda ACC + 1.5 * 2^23`, and keeps |n - t - 0.5| - 0.25 for a polynomial good on [-0.25, 0.25]. That needs n = t's
+ceiling: the console's adder chops (rounds toward zero; PCSX2's VU0 default). BozoEngine's VU0 adder rounds to nearest
+even (ops_vu0.h, from TMB's reference), which gives n = t rounded: half the angles land outside the polynomial's
+range, up to 0.40 off (a simulation of the program over [-20, 20]: 0.40 at nearest, 7e-6 with that one msub chopped).
+The level's camera yaw, -1.33 rad, is one of them.
+
+`tools/cod5_vu0_gen.py` now emits that msub with the FPU's chopping adder (`ps2f::sub`, the only use of the 1.5 * 2^23
+constant in the VU0 image or the EE code). The matrix is then PCSX2's to 4 - 5 digits (RAM at frame 11300 of
+`route_l1_nopress`), and the farm fits PCSX2's picture at x 1.000, y 1.000 (`docs/pcsx2_stretch_fix.png`: PCSX2, the
+port before, after). Whether VU0's adder chops everywhere is BozoEngine's question (TMB's reference says nearest for
+the cases it met).
+
+Tools for this: `COD5_DUMP_VU1=FILE` (VU1's data memory at the end of a run), `tools/pcsx2/pcsx2_dump.py` (PCSX2's EE
+RAM through PINE after S seconds; PINE reads VU memory as zeros).
 
 ## Stages
 
