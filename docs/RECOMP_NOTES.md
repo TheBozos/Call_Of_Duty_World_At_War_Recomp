@@ -62,6 +62,28 @@ The DLL is never loaded (0x245590 answers 0), and `Play` is replaced by a native
   runs skip them, so pad scripts that count frames from boot keep their timing.
 - Save states are refused while one plays: its loop is native code with nothing to resume it from.
 
+## Keyboard and mouse
+
+- **Default layout**: the first time the window build runs it writes `input.ini` with a PC shooter's layout:
+  - WASD on the left stick; the arrows on the D-pad, for the menus.
+  - Left mouse: R1 (shoot). Right mouse: L1 (aim down the sights). Middle mouse or V: R3 (melee).
+  - Space: Cross (jump, mantle; select in the menus). C or Left Ctrl: Circle (duck; hold for prone).
+  - R or F: Square (reload, use). 1, 2, the wheel or Backspace: Triangle (change weapon; back in the menus).
+  - G: R2 (frag grenade). Q: L2 (smoke grenade). Left Shift: L3 (run).
+  - Enter or Escape: Start. Tab: Select.
+
+  The buttons' meanings come from the game's own hints in `ENVS/SP/*.PS2`, whose button icons are characters
+  0xe801..0xe814: 01 Cross, 02 Circle, 03 Square, 04 Triangle, then L1 L2 L3 R1 R2 R3 at 09..14. After the first run
+  the file is the player's (F2's Controls tab).
+- **Direct mouse aim**: the view's angles are in the object at [0x5980c0]: pitch at + 0x10, yaw at + 0x14, in radians.
+  - Pitch runs from -1.3 (down) to 1.3 (up) under the stick; yaw grows to the right.
+  - Found by RAM diffs (`--dump-ram`) of runs from the same state turning right, left, up, and not at all.
+  - A yaw written there between frames turns the view at once and stays.
+  - The window adds the mouse's motion there at each frame end: an SDL event watch, counting only while the window
+    holds the mouse. 0.0022 rad a count, times `input.ini`'s sensitivity; invert_y flips it. `COD5_MOUSE_AIM=0`
+    turns it off.
+  - To check by hand: the pause menu and cutscenes (the angles are written whatever the game is doing).
+
 ## USB: LGKBM.IRX is not used
 
 `IRX/LGKBM.IRX` is Logitech's USB keyboard/mouse driver (`LGTGlgkbm` 1.08.001, imports `usbd`). The executable never

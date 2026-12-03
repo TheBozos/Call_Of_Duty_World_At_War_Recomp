@@ -40,7 +40,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Level 1 loads and runs, HUD | ✅ (offscreen captures, ~30 frames/s) |
 | 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows; the end-of-frame glow is left out |
 | Gameplay | ⏳ |
-| Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | ⏳ |
+| Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default and direct mouse aim; not yet tried by hand |
 | Save states | ⏳ untested |
 | Linux build | ⏳ |
 

@@ -22,7 +22,167 @@
 #include "bozo/app/audio_device.h"
 #include "bozo/app/device_pad.h"
 #include "bozo/app/window.h"
+#include "bozo/app/input_bindings.h"
 #include "bozo/app/video_settings.h"
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_video.h>
+#include <cmath>
+#include <mutex>
+#include <SDL3/SDL_scancode.h>
+
+namespace
+{
+    // The keyboard and mouse as a PC shooter's, written to input.ini the first time (the file is the player's after).
+    // The game's own hints name its buttons (ENVS/SP/*.PS2: icons 0xe801..0xe814): Cross jump / mantle, Circle duck
+    // (hold: prone), Square reload / use, Triangle change weapon, L1 aim down the sights, R1 shoot, L2 smoke grenade,
+    // R2 frag grenade (hold: cook), L3 run, R3 melee. The movement keys push the left stick only (the D-pad stays on the
+    // arrows, for the menus). The mouse aims directly (MouseAim below), held by the window.
+    void shooterControls()
+    {
+        namespace in = bozo::app::input;
+        if (std::filesystem::exists(in::configPath()))
+            return;
+        in::Config &c = in::config(); // the defaults (the gamepads' bindings are kept)
+        {
+            std::lock_guard<std::mutex> lock(in::configMutex());
+            in::Profile &p = c.players[0];
+            for (auto &bindings : p.actions)
+                bindings.erase(std::remove_if(bindings.begin(), bindings.end(),
+                                              [](const in::Binding &b)
+                                              {
+                                                  return b.source == in::Source::Key || b.source == in::Source::MouseButton ||
+                                                         b.source == in::Source::MouseWheel || b.source == in::Source::MouseMove;
+                                              }),
+                               bindings.end());
+            auto key = [&](int action, int code) { p.actions[action].push_back({in::Source::Key, code, 1}); };
+            auto button = [&](int action, int code) { p.actions[action].push_back({in::Source::MouseButton, code, 1}); };
+            key(in::LeftStickUp, SDL_SCANCODE_W);
+            key(in::LeftStickDown, SDL_SCANCODE_S);
+            key(in::LeftStickLeft, SDL_SCANCODE_A);
+            key(in::LeftStickRight, SDL_SCANCODE_D);
+            key(in::Up, SDL_SCANCODE_UP);
+            key(in::Down, SDL_SCANCODE_DOWN);
+            key(in::Left, SDL_SCANCODE_LEFT);
+            key(in::Right, SDL_SCANCODE_RIGHT);
+            button(in::R1, SDL_BUTTON_LEFT);    // shoot
+            button(in::L1, SDL_BUTTON_RIGHT);   // aim down the sights
+            button(in::R3, SDL_BUTTON_MIDDLE);  // melee
+            key(in::R3, SDL_SCANCODE_V);
+            key(in::Cross, SDL_SCANCODE_SPACE); // jump, mantle; select in the menus
+            key(in::Circle, SDL_SCANCODE_C);    // duck (hold: prone)
+            key(in::Circle, SDL_SCANCODE_LCTRL);
+            key(in::Square, SDL_SCANCODE_R);    // reload
+            key(in::Square, SDL_SCANCODE_F);    // use
+            key(in::Triangle, SDL_SCANCODE_1);  // change weapon
+            key(in::Triangle, SDL_SCANCODE_2);
+            key(in::Triangle, SDL_SCANCODE_BACKSPACE); // back in the menus
+            p.actions[in::Triangle].push_back({in::Source::MouseWheel, 0, 1});
+            p.actions[in::Triangle].push_back({in::Source::MouseWheel, 0, -1});
+            key(in::R2, SDL_SCANCODE_G);        // frag grenade (hold: cook)
+            key(in::L2, SDL_SCANCODE_Q);        // smoke grenade
+            key(in::L3, SDL_SCANCODE_LSHIFT);   // run
+            key(in::Start, SDL_SCANCODE_RETURN); // "Press START", pause
+            key(in::Start, SDL_SCANCODE_ESCAPE);
+            key(in::Select, SDL_SCANCODE_TAB);
+            key(in::FastForward, SDL_SCANCODE_GRAVE);
+            c.mouse.capture = true;
+        }
+        in::save();
+        std::printf("[cod5] keyboard and mouse: a shooter's controls written to %s\n", in::configPath().c_str());
+    }
+
+    // The mouse aims as on a PC: its motion turns the player's view directly instead of pushing the right stick (whose
+    // turn is a rate with the game's acceleration). The view's angles: the object [0x5980c0], pitch at + 0x10 and yaw at
+    // + 0x14, radians. Found by RAM diffs of runs turning right, left and up from the same state; a yaw written there
+    // between frames turns the view at once and stays. Pitch: the stick holds it to -1.3 .. 1.3 (down .. up); yaw grows
+    // to the right. Motion counts only while the window holds the mouse (relative mode: captured, no settings window).
+    // input.ini's [mouse] sensitivity scales it, invert_y flips it. COD5_MOUSE_AIM=0: off.
+    class MouseAim
+    {
+    public:
+        static constexpr uint32_t kViewPointer = 0x5980c0;
+        static constexpr float kRadiansPerPixel = 0.0022f; // ~0.126 degrees a count (a PC shooter's at sensitivity 1)
+        static constexpr float kPitchLimit = 1.3f;
+
+        static MouseAim &instance()
+        {
+            static MouseAim aim;
+            return aim;
+        }
+        // Game thread, each frame end: the motion so far onto the view.
+        void apply(uint8_t *ram)
+        {
+            static const bool off = std::getenv("COD5_MOUSE_AIM") && std::getenv("COD5_MOUSE_AIM")[0] == '0';
+            if (off)
+                return;
+            if (!watching_)
+            {
+                // The window's thread made SDL ready before the game started.
+                watching_ = SDL_AddEventWatch(&MouseAim::watch, this);
+                return;
+            }
+            float dx, dy;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                dx = dx_;
+                dy = dy_;
+                dx_ = dy_ = 0;
+            }
+            if (dx == 0 && dy == 0)
+                return;
+            uint32_t object;
+            std::memcpy(&object, ram + kViewPointer, 4);
+            object &= 0x1fffffcu;
+            if (!object || object >= 0x2000000u - 0x18u)
+                return;
+            float sensitivity = 1.0f;
+            bool invert = false;
+            {
+                namespace in = bozo::app::input;
+                in::Config &c = in::config();
+                std::lock_guard<std::mutex> lock(in::configMutex());
+                sensitivity = c.mouse.sensitivity;
+                invert = c.mouse.invertY;
+            }
+            float pitch, yaw;
+            std::memcpy(&pitch, ram + object + 0x10, 4);
+            std::memcpy(&yaw, ram + object + 0x14, 4);
+            if (!std::isfinite(pitch) || !std::isfinite(yaw) || std::fabs(pitch) > 2.0f || std::fabs(yaw) > 100.0f)
+                return; // not a view (no level loaded)
+            const float k = kRadiansPerPixel * sensitivity;
+            yaw += dx * k;
+            pitch += (invert ? dy : -dy) * k;
+            pitch = std::clamp(pitch, -kPitchLimit, kPitchLimit);
+            constexpr float kPi = 3.14159265f;
+            while (yaw > kPi)
+                yaw -= 2 * kPi;
+            while (yaw <= -kPi)
+                yaw += 2 * kPi;
+            std::memcpy(ram + object + 0x10, &pitch, 4);
+            std::memcpy(ram + object + 0x14, &yaw, 4);
+        }
+
+    private:
+        static bool SDLCALL watch(void *self, SDL_Event *event)
+        {
+            if (event->type != SDL_EVENT_MOUSE_MOTION)
+                return true;
+            SDL_Window *window = SDL_GetWindowFromID(event->motion.windowID);
+            if (!window || !SDL_GetWindowRelativeMouseMode(window))
+                return true;
+            auto *aim = static_cast<MouseAim *>(self);
+            std::lock_guard<std::mutex> lock(aim->mutex_);
+            aim->dx_ += event->motion.xrel;
+            aim->dy_ += event->motion.yrel;
+            return true;
+        }
+
+        std::mutex mutex_;
+        float dx_ = 0, dy_ = 0;
+        bool watching_ = false;
+    };
+}
 #endif
 
 int main(int argc, char **argv)
@@ -125,6 +285,10 @@ int main(int argc, char **argv)
                 std::printf("[cod5:threads] %d state=%u wait=%u object=%u entry=%x pc=%x %s\n", id, unsigned(t->state),
                             t->waitReason, t->waitObject, t->entry, t->frames.empty() ? 0 : t->frames.front()->ctx.pc,
                             host.functionAt(t->frames.empty() ? 0 : t->frames.front()->ctx.pc).c_str());
+#ifdef COD5_WITH_WINDOW
+        if (window && !windowOptions.hidden && options.padScript.empty())
+            MouseAim::instance().apply(d.runtime().memory.ram());
+#endif
         // COD5_WATCH=<addr>[,<addr>...]: a 32-bit word of the game's RAM each, logged when it changes (at frame ends).
         static const std::vector<uint32_t> watch = []
         {
@@ -234,6 +398,15 @@ int main(int argc, char **argv)
             setenv("PS2X_VIDEO_CONFIG", none.c_str(), 1);
 #endif
         }
+        // Offscreen captures follow pad scripts that count frames from boot: the movies are skipped there too.
+        if (windowOptions.hidden && !std::getenv("COD5_MOVIES"))
+#ifdef _WIN32
+            _putenv_s("COD5_MOVIES", "0");
+#else
+            setenv("COD5_MOVIES", "0", 1);
+#endif
+        if (!windowOptions.hidden || std::getenv("COD5_WRITE_CONTROLS")) // (the variable: a hidden run writes them too)
+            shooterControls();
         bozo::app::video::loadAtStartup(windowOptions.width, windowOptions.height);
         if (windowOptions.fullscreen)
             bozo::app::video::edited().mode = bozo::app::video::WindowMode::Borderless;
