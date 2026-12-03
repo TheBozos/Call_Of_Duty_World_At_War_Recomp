@@ -85,6 +85,15 @@ The DLL is never loaded (0x245590 answers 0), and `Play` is replaced by a native
   - Off while the word at 0x4d8f38 is non-zero: 1 during the opening cutscene and while paused, 0 in play (0x4812ac
     is the pause alone). Motion in those moments is dropped, so the view does not jump when play resumes.
 
+- **Hints with keys**: the hints draw a button as a character 0xe801..0xe814 followed by spaces that keep the icon's
+  width ("Press    to jump"). The window build rewrites those texts in guest RAM (`KeyHints`, runtime/cod5_main.cpp):
+  about once a second it searches RAM for the icons (a space or a text start before, spaces or the text's end after)
+  and writes the first key or mouse button `input.ini` binds to that button over the icon and its spaces, then moves
+  the rest of the text up (a text only gets shorter). "Press Spc to jump", "Press and hold RMB to use ADS", "Hold Shf
+  to run". The texts live behind a pointer table whose place changes with each load, hence the search. An icon with no
+  room for a whole name (the end of "Continue", Cross) stays. `COD5_KEY_HINTS=0` keeps the icons; `=1` also rewrites
+  in `--hidden` runs.
+
 ## USB: LGKBM.IRX is not used
 
 `IRX/LGKBM.IRX` is Logitech's USB keyboard/mouse driver (`LGTGlgkbm` 1.08.001, imports `usbd`). The executable never
@@ -123,6 +132,15 @@ No `sceDmaSend`: `Asura_PS2_DeferredRendering` (0x257ca8 `GetVifBuffer`, 0x257ef
 
 Natively: those stores are native sites; the chains are walked in EE memory and drawn (runtime/cod5_gs.cpp, from
 BoFDQ's), the VIF1 completion raised as the DMAC interrupt (`kernel().irq(true, 1)`).
+
+- **The hints flickered (both display buffers drawn as one)**: Asura double-buffers (FBP 0 and 0x70) and its
+  deferred renderer sends a frame's draws in DMA chunks while the next frame runs. How much of a frame's 2D (compass,
+  hints, objective text) reached the GS by the end-of-frame publish depended on timing: the rest came at the start of
+  the next publish, still drawing into the previous buffer, and was drawn under the next frame's 3D. Headless runs
+  happened to get it all in one publish; the window, slower, mostly did not (no tutorial text in any capture). Now,
+  while the game alternates buffers, a frame is held until the next publish, the draws still made into its buffer are
+  added, and it is shown then (`completeFrame`, runtime/cod5_gs.cpp): one published frame later, as the console shows a
+  buffer at the flip after it was drawn.
 
 ## Boot, stop by stop (headless, muted)
 

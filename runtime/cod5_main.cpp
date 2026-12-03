@@ -30,6 +30,7 @@
 #include <cmath>
 #include <mutex>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_keyboard.h>
 
 namespace
 {
@@ -189,6 +190,144 @@ namespace
         float dx_ = 0, dy_ = 0;
         bool watching_ = false;
     };
+
+    // The hints' button icons as the keys that press those buttons. The game's texts (ENVS/SP/*.PS2, UTF-16) draw a
+    // button as a character 0xe801..0xe814 followed by spaces that keep its width ("Press <0xe801>   to jump"). About once
+    // a second the loaded texts are searched for them and each is written over, in place, with the name of the first key
+    // or mouse button input.ini binds to that button ("Press Spc to jump"): the name takes the icon and its spaces but
+    // the last, shortened when it does not fit, and the rest of the text moves up. An icon with no room for any name
+    // (at the end of a text: "Continue" and the Cross icon) stays. COD5_KEY_HINTS=0: the PS2 icons.
+    class KeyHints
+    {
+    public:
+        void apply(uint8_t *ram)
+        {
+            static const bool off = [] { const char *v = std::getenv("COD5_KEY_HINTS"); return v && v[0] == '0'; }();
+            if (off || frames_++ % 60 != 0)
+                return;
+            constexpr uint32_t kRam = 32u << 20;
+            uint32_t rewritten = 0;
+            for (uint32_t a = 0x100000; a + 4 < kRam;)
+            {
+                const void *found = std::memchr(ram + a + 1, 0xe8, kRam - a - 1);
+                if (!found)
+                    break;
+                const uint32_t hi = static_cast<uint32_t>(static_cast<const uint8_t *>(found) - ram);
+                a = hi + 1;
+                const uint32_t at = hi - 1;
+                if (at & 1)
+                    continue;
+                const int action = button(0xe800u | ram[at]);
+                if (action < 0 || at < 4)
+                    continue;
+                const uint16_t before = read16(ram, at - 2);
+                if (before != 0x20 && before != 0)
+                    continue;
+                uint32_t spaces = 0;
+                while (spaces < 8 && at + 2 + spaces * 2 + 1 < kRam && read16(ram, at + 2 + spaces * 2) == 0x20)
+                    ++spaces;
+                const uint16_t after = read16(ram, at + 2 + spaces * 2);
+                if (!spaces && after != 0)
+                    continue;
+                if (after != 0 && (after < 0x20 || after > 0x7e)) // text follows (the hints' own words)
+                    continue;
+                const uint32_t room = std::max<uint32_t>(1u, spaces); // the icon and its spaces, the last one kept
+                const std::string name = label(action, room);
+                if (name.empty())
+                    continue;
+                for (uint32_t k = 0; k < name.size(); ++k)
+                    write16(ram, at + k * 2, static_cast<uint8_t>(name[k]));
+                // The rest of the text moved up to one space after the name (the text only gets shorter: its end is
+                // zeroed), so no gap is left where the icon was wider than the name.
+                const uint32_t from = at + 2 + spaces * 2, to = at + static_cast<uint32_t>(name.size()) * 2 + (spaces ? 2u : 0u);
+                if (spaces)
+                    write16(ram, to - 2, 0x20);
+                uint32_t end = from;
+                while (end + 1 < kRam && read16(ram, end) != 0)
+                    end += 2;
+                if (to < from)
+                {
+                    std::memmove(ram + to, ram + from, end - from);
+                    std::memset(ram + to + (end - from), 0, from - to);
+                }
+                ++rewritten;
+            }
+            if (rewritten && !reported_)
+            {
+                reported_ = true;
+                std::printf("[cod5] hints: %u button icons shown as keys\n", rewritten);
+            }
+        }
+
+    private:
+        static uint16_t read16(const uint8_t *ram, uint32_t a) { return static_cast<uint16_t>(ram[a] | ram[a + 1] << 8); }
+        static void write16(uint8_t *ram, uint32_t a, uint16_t v)
+        {
+            ram[a] = static_cast<uint8_t>(v);
+            ram[a + 1] = static_cast<uint8_t>(v >> 8);
+        }
+        // The icon's button (docs/RECOMP_NOTES.md: Keyboard and mouse), -1 for the others.
+        static int button(uint32_t icon)
+        {
+            namespace in = bozo::app::input;
+            switch (icon)
+            {
+            case 0xe801: return in::Cross;
+            case 0xe802: return in::Circle;
+            case 0xe803: return in::Square;
+            case 0xe804: return in::Triangle;
+            case 0xe809: return in::L1;
+            case 0xe810: return in::L2;
+            case 0xe811: return in::L3;
+            case 0xe812: return in::R1;
+            case 0xe813: return in::R2;
+            case 0xe814: return in::R3;
+            default: return -1;
+            }
+        }
+        // The first key or mouse button player 1 has on the action, in at most `room` characters (its short form, or
+        // the next binding's, when the name does not fit; empty when none does).
+        static std::string label(int action, uint32_t room)
+        {
+            namespace in = bozo::app::input;
+            std::vector<std::pair<std::string, std::string>> names; // (name, short name)
+            in::Config &config = in::config(); // (loads it under the lock itself)
+            {
+                std::lock_guard<std::mutex> lock(in::configMutex());
+                for (const in::Binding &b : config.players[0].actions[action])
+                {
+                    if (b.source == in::Source::MouseButton)
+                        names.push_back(b.code == SDL_BUTTON_LEFT    ? std::pair<std::string, std::string>{"LMB", "LMB"}
+                                        : b.code == SDL_BUTTON_RIGHT ? std::pair<std::string, std::string>{"RMB", "RMB"}
+                                        : b.code == SDL_BUTTON_MIDDLE ? std::pair<std::string, std::string>{"MMB", "MMB"}
+                                                                      : std::pair<std::string, std::string>{"M" + std::to_string(b.code), "M"});
+                    else if (b.source == in::Source::Key)
+                    {
+                        std::string n = SDL_GetScancodeName(static_cast<SDL_Scancode>(b.code));
+                        for (const char *side : {"Left ", "Right "})
+                            if (n.rfind(side, 0) == 0)
+                                n.erase(0, std::strlen(side));
+                        if (n == "Return")
+                            n = "Enter";
+                        const std::string s = n == "Space" ? "Spc" : n == "Shift" ? "Shf" : n == "Enter" ? "Ent" : n.substr(0, 3);
+                        names.push_back({n, s});
+                    }
+                    else if (b.source == in::Source::MouseWheel)
+                        names.push_back({"Wheel", "Whl"});
+                }
+            }
+            for (const auto &[name, brief] : names) // the full name where it fits, else the next binding's
+                if (!name.empty() && name.size() <= room)
+                    return name;
+            for (const auto &[name, brief] : names)
+                if (!brief.empty() && brief.size() <= room)
+                    return brief;
+            return {}; // (none fits: the icon stays, rather than a name cut short)
+        }
+
+        uint64_t frames_ = 0;
+        bool reported_ = false;
+    };
 }
 #endif
 
@@ -295,6 +434,13 @@ int main(int argc, char **argv)
 #ifdef COD5_WITH_WINDOW
         if (window && !windowOptions.hidden && options.padScript.empty())
             MouseAim::instance().apply(d.runtime().memory.ram());
+        // (in a hidden window only when asked, COD5_KEY_HINTS=1: captures keep the game's own texts)
+        static const bool hintsHidden = [] { const char *v = std::getenv("COD5_KEY_HINTS"); return v && v[0] == '1'; }();
+        if (window && (!windowOptions.hidden || hintsHidden))
+        {
+            static KeyHints hints;
+            hints.apply(d.runtime().memory.ram());
+        }
 #endif
         // COD5_WATCH=<addr>[,<addr>...]: a 32-bit word of the game's RAM each, logged when it changes (at frame ends).
         static const std::vector<uint32_t> watch = []

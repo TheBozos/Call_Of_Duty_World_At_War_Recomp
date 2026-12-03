@@ -922,6 +922,60 @@ namespace cod5::gs
         bool g_open = false;
         uint64_t g_frames = 0;
 
+        // The draws of a frame that is complete, to show (publish).
+        //
+        // Asura double-buffers (FBP 0 and 0x70, Flip showing the one just finished) and its deferred renderer sends a
+        // frame's draws in DMA chunks while the next frame runs: how much of the frame's 2D (the compass, the hints, the
+        // objective's text) has reached the GS when the end of frame publishes depends on timing. The rest came at the
+        // start of the next publish, still drawing into the previous buffer, and was drawn under the next frame's 3D:
+        // the hints flickered, more as the frame rate fell. So while the game alternates buffers a frame is held until
+        // the next publish, the draws still made into its buffer are added to it, and it is shown then (the console too
+        // shows a buffer at the flip after it was drawn). A game drawing into one buffer only is shown as it comes.
+        std::vector<PendingDraw> g_held;
+        uint32_t g_heldBuffer = ~0u;
+        std::vector<PendingDraw> g_shown;
+        uint32_t bufferOf(const PendingDraw &d) { return static_cast<uint32_t>(d.frame & 0x1ffu); }
+        std::vector<PendingDraw> &completeFrame()
+        {
+            // The buffer this publish drew into most, and whether the game alternates (the last one was the other).
+            size_t counts[2] = {0, 0};
+            for (const PendingDraw &d : g_pending)
+                if (displayBuffer(bufferOf(d)))
+                    ++counts[bufferOf(d) == 0 ? 0 : 1];
+            const uint32_t current = counts[0] + counts[1] == 0 ? ~0u : counts[1] > counts[0] ? 0x70u : 0u;
+            static uint32_t last = ~0u;
+            const bool alternating = current != ~0u && last != ~0u && current != last;
+            if (current != ~0u)
+                last = current;
+            g_shown.clear();
+            if (alternating && !g_held.empty() && current != g_heldBuffer)
+            {
+                // The held frame, with the draws at the start still into its buffer (its tail), is complete.
+                size_t tail = 0;
+                while (tail < g_pending.size() && bufferOf(g_pending[tail]) == g_heldBuffer)
+                    ++tail;
+                g_shown = std::move(g_held);
+                for (size_t i = 0; i < tail; ++i)
+                    g_shown.push_back(std::move(g_pending[i]));
+                g_held.assign(std::make_move_iterator(g_pending.begin() + static_cast<std::ptrdiff_t>(tail)),
+                              std::make_move_iterator(g_pending.end()));
+                g_heldBuffer = current;
+                return g_shown;
+            }
+            // Not alternating (or just starting to): shown as it comes, after a frame still held.
+            g_shown = std::move(g_held);
+            g_held.clear();
+            g_heldBuffer = ~0u;
+            if (alternating) // held from now on: this one again at the next publish, with its tail (shown twice, once)
+            {
+                g_held = g_pending;
+                g_heldBuffer = current;
+            }
+            for (PendingDraw &d : g_pending)
+                g_shown.push_back(std::move(d));
+            return g_shown;
+        }
+
         // The frame the game sent, to the renderer.
         void publish()
         {
@@ -986,7 +1040,8 @@ namespace cod5::gs
             // geometry's shape alone.
             static const bool flat = std::getenv("COD5_FLAT") != nullptr;
             uint32_t index = 0;
-            for (PendingDraw &d : g_pending)
+            std::vector<PendingDraw> &shown = completeFrame();
+            for (PendingDraw &d : shown)
             {
                 r.setClip(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
                 if (flat)
@@ -1118,6 +1173,8 @@ namespace cod5::gs
             r.beginFrame(s);
         // The game's frame so far is dropped: the movie is the whole frame.
         g_pending.clear();
+        g_held.clear();
+        g_heldBuffer = ~0u;
         g_gs.batch.clear();
         g_gs.batchOpen = false;
         Material m;
