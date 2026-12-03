@@ -306,8 +306,16 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
 - **VU1 tight translations** (tools/cod5_vu1_gen.py, `FAST`): the four hot programs also get a translation entered
   only at the starts known (recomp/cod5_vu1_entries.txt) and jumping only to subroutine returns and those starts;
   anything else goes on in the full one (`io.slow`, reported once per address). About 2% less CPU.
-- Left: the VU1 thread is the limit now (busy most of each frame); the hot programs are spread over ~370 KB of code
-  each, no single hot spot. Copying the VU registers into locals per call was tried and was 5% slower.
+- **GS input in blocks**: the VIF stage gathers what it gives the GS stage (XGKICK packets, DIRECT, PATH3's windows)
+  into records and hands them over a block at a time (`runBatch`); a job per packet (~4500 a frame) cost an
+  allocation, a lock and a wake-up each.
+- **Per pair** (tools/cod5_vu1_gen.py): the stall model's `std::max` of a list (a call, ~9000 sites) nested instead;
+  `vi[0]` read as 0 (nothing writes it); the tight translations hand a traced call to the full one at entry instead of
+  checking at each pair. VU1 thread busy 31.5 s per 1000 frames before these, 20.2 after; `--hidden` 38 game
+  frames/s.
+- Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
+  frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
+  through the programs' own writes too, not only UNPACK's).
 - `COD5_CRASH_TRACE=1` (runtime/cod5_crash.cpp): an unhandled crash prints its place and calls to stderr (nm addresses)
   and ends the process, with no report window.
 

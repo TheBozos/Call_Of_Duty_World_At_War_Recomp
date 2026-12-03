@@ -824,6 +824,84 @@ namespace cod5::gs
         }
         using Qwords = std::vector<std::array<uint64_t, 2>>;
 
+        template <typename Get> uint32_t gifStream(Get get, uint32_t count);
+        void drawPacket(const uint8_t *qwords, uint32_t count, bool debug, uint32_t source, uint64_t call);
+        void path3VifCode(uint32_t cmd, uint32_t imm);
+
+        // What the VIF stage gives the GS stage (XGKICK packets, DIRECT streams, PATH3's windows), gathered and handed
+        // over a block at a time: one job each (an allocation, a lock and a wake-up for ~4500 packets a frame) cost the
+        // two threads a fifth of their time. Records of 64-bit words: a head (the kind in bits 0..7, the qwords in bits
+        // 8..39, a packet's COD5_GS_CALL flag in bit 40), a packet's program and call, then the qwords. The block goes
+        // when it is full, at the end of each chain, and before any other job for the GS stage (gsPost): in order.
+        enum : uint32_t { kRecPacket = 1, kRecDirect = 2, kRecPath3 = 3 };
+        std::vector<uint64_t> g_batch; // (the VIF stage's)
+
+        void runBatch(const std::vector<uint64_t> &b)
+        {
+            size_t at = 0;
+            while (at < b.size())
+            {
+                const uint64_t head = b[at++];
+                const uint32_t kind = static_cast<uint32_t>(head & 0xffu), count = static_cast<uint32_t>(head >> 8);
+                switch (kind)
+                {
+                case kRecPacket:
+                {
+                    const uint32_t source = static_cast<uint32_t>(b[at]);
+                    const uint64_t call = b[at + 1];
+                    at += 2;
+                    drawPacket(reinterpret_cast<const uint8_t *>(&b[at]), count, (head >> 40) & 1u, source, call);
+                    at += 2ull * count;
+                    break;
+                }
+                case kRecDirect:
+                {
+                    const uint64_t *d = &b[at];
+                    gifStream([d](uint32_t k, uint64_t q[2]) { q[0] = d[2 * k]; q[1] = d[2 * k + 1]; }, count);
+                    at += 2ull * count;
+                    break;
+                }
+                case kRecPath3:
+                    path3VifCode(static_cast<uint32_t>(b[at]), static_cast<uint32_t>(b[at] >> 32));
+                    ++at;
+                    break;
+                default:
+                    return;
+                }
+            }
+        }
+
+        void flushBatch()
+        {
+            if (g_batch.empty())
+                return;
+            std::vector<uint64_t> block;
+            block.reserve(g_batch.capacity());
+            block.swap(g_batch);
+            g_gsStage.post([block = std::move(block)] { runBatch(block); });
+        }
+
+        // A job for the GS stage from the VIF stage, behind what was gathered.
+        void gsPost(std::function<void()> job)
+        {
+            flushBatch();
+            g_gsStage.post(std::move(job));
+        }
+
+        // A record of `words` words after its head; the block goes once full.
+        uint64_t *batchRecord(uint64_t head, size_t words)
+        {
+            const size_t at = g_batch.size();
+            g_batch.resize(at + 1 + words);
+            g_batch[at] = head;
+            return &g_batch[at + 1];
+        }
+        void batchMaybeFull()
+        {
+            if (g_batch.size() >= 32768)
+                flushBatch();
+        }
+
         // A source chain's tags and data in transfer order: (tag qword address or 0, data qword addresses).
         template <typename Tag, typename Data>
         void walkChain(uint8_t *ram, uint8_t *spr, uint32_t tagAddress, Tag onTag, Data onData)
@@ -953,7 +1031,7 @@ namespace cod5::gs
                           qwords.emplace_back();
                           std::memcpy(qwords.back().data(), q, 16);
                       });
-            g_vif.post([qwords = std::move(qwords)]() mutable { g_gsStage.post(
+            g_vif.post([qwords = std::move(qwords)]() mutable { gsPost(
                 [qwords = std::move(qwords)]() mutable
                 {
                     // What an earlier chain left is delivered first (the GIF finishes a chain before the next).
@@ -1015,12 +1093,12 @@ namespace cod5::gs
                     while (i < w.size() && lane[i] != 0)
                         ++i;
                     const uint32_t qwc = imm ? imm : 0x10000;
-                    std::vector<uint32_t> direct;
-                    while (i < w.size() && direct.size() < static_cast<size_t>(qwc) * 4)
-                        direct.push_back(w[i++]);
-                    g_gsStage.post([direct = std::move(direct)]
-                                   { gifStream([&](uint32_t k, uint64_t q[2]) { std::memcpy(q, &direct[4 * k], 16); },
-                                               static_cast<uint32_t>(direct.size() / 4)); });
+                    const size_t words = std::min(static_cast<size_t>(qwc) * 4, w.size() - i);
+                    const uint32_t count = static_cast<uint32_t>(words / 4);
+                    uint64_t *out = batchRecord(kRecDirect | uint64_t(count) << 8, 2ull * count);
+                    std::memcpy(out, &w[i], 16ull * count);
+                    i += words;
+                    batchMaybeFull();
                     continue;
                 }
                 if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17)
@@ -1033,11 +1111,12 @@ namespace cod5::gs
                                 cmd == 0x06 ? "MSKPATH3" : cmd == 0x10 ? "FLUSHE" : cmd == 0x11 ? "FLUSH" : cmd == 0x13 ? "FLUSHA"
                                 : cmd >= 0x50 ? "DIRECT" : "MSCAL", imm);
                 if (cmd == 0x06 || cmd == 0x13)
-                    g_gsStage.post([cmd, imm] { path3VifCode(cmd, imm); });
+                    *batchRecord(kRecPath3, 1) = cmd | uint64_t(imm) << 32;
                 // UNPACK, MPG, the VU1 programs (MSCAL / MSCNT: their XGKICKs come back through vu1Packet), the VIF
                 // registers: runtime/cod5_vu1.cpp.
                 i = cod5::vu1::command(w.data(), i, w.size());
             }
+            flushBatch();
         }
 
         bool g_open = false;
@@ -1271,7 +1350,7 @@ namespace cod5::gs
         // The frame's end: its close posted behind its work, then the frame due drawn.
         void publish()
         {
-            g_vif.post([] { g_gsStage.post([] { closeFrame(); }); });
+            g_vif.post([] { gsPost([] { closeFrame(); }); });
             const uint64_t posted = ++g_posted;
             const uint64_t due = threadMode() == 2 ? posted - 1 : posted;
             std::vector<PendingDraw> frame;
@@ -1354,7 +1433,7 @@ namespace cod5::gs
                 std::vector<std::array<uint64_t, 2>> qwords(c.qwc);
                 for (uint32_t i = 0; i < c.qwc; ++i)
                     std::memcpy(qwords[i].data(), qwordAt(g_ram, spr, c.madr + 16 * i), 16);
-                g_vif.post([qwords = std::move(qwords)]() mutable { g_gsStage.post([qwords = std::move(qwords)]
+                g_vif.post([qwords = std::move(qwords)]() mutable { gsPost([qwords = std::move(qwords)]
                               { gifStream([&](uint32_t i, uint64_t q[2]) { std::memcpy(q, qwords[i].data(), 16); },
                                           static_cast<uint32_t>(qwords.size())); }); });
             }
@@ -1364,15 +1443,16 @@ namespace cod5::gs
     namespace
     {
         // A GIF packet chain a VU1 program kicked (PATH1).
-        void drawPacket(const uint8_t *qwords, uint32_t count, bool debug, uint32_t source, uint64_t call);
         void vu1Packet(const uint8_t *qwords, uint32_t count)
         {
             // COD5_GS_CALL=<n>: the vertices and triangles of VU1 call n's packets (and whether their batch is skipped).
             static const uint64_t debugCall = [] { const char *e = std::getenv("COD5_GS_CALL"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
             const bool debug = cod5::vu1::callNumber() == debugCall;
-            std::vector<uint8_t> copy(qwords, qwords + 16u * count);
-            g_gsStage.post([copy = std::move(copy), count, debug, source = cod5::vu1::source(), call = cod5::vu1::callNumber()]
-                           { drawPacket(copy.data(), count, debug, source, call); });
+            uint64_t *out = batchRecord(kRecPacket | uint64_t(count) << 8 | uint64_t(debug) << 40, 2 + 2ull * count);
+            out[0] = cod5::vu1::source();
+            out[1] = cod5::vu1::callNumber();
+            std::memcpy(out + 2, qwords, 16ull * count);
+            batchMaybeFull();
         }
 
         // An XGKICK's packet on the GS stage.

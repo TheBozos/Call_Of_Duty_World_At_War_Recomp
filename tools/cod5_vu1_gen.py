@@ -410,6 +410,7 @@ def emit_program(name, mem, labels, lines, full=None):
     fast = re.compile(r"\b(add|sub|mul|madd|msub)\(ctx, ")
     convert = re.compile(r"\b(itof|ftoi)\(")  # (cod5_vu1.h's fast_itof / fast_ftoi)
     sign_op = re.compile(r"\bfast_(?:add|sub|mul|madd|msub)\((\w+),.*,\s*(\d+)\);\s*$")
+    first_line = len(lines)
     lines += [f"    uint32_t cod5_vu1_{name}(R5900Context *ctx, Vu1Io &io, uint32_t pc)", "    {",
               "        Vec *vf = ctx->vu0_vf;", "        Vec &acc = ctx->vu0_acc;", "        uint32_t *vi = ctx->vi;",
               "        uint32_t q = ctx->vu0_q_bits, qPending = 0, qReadyAt = 0;", "        bool qWaiting = false;",
@@ -454,6 +455,8 @@ def emit_program(name, mem, labels, lines, full=None):
               if any(("vu0_mac" in b or "vu0_status" in b) and not (uses_status and reads_status(q) and "iNext" in b)
                      for b in q.lbody + q.ubody + q.commit)}
     pipes, flag_sets = flag_needs(pairs, finals, readers, kill, direct)
+    if full:
+        lines.append(f"        if (io.trace) return cod5_vu1_{full}(ctx, io, pc);")
     lines += ["        switch (pc)", "        {"]
     for e in (sorted(base_entries) if full else entries):
         if e in pairs:
@@ -484,11 +487,16 @@ def emit_program(name, mem, labels, lines, full=None):
         p = pairs[pc]
         lines.append(f"    L_{pc:x}:")
         lines.append("    {")
-        lines.append(f"        if (io.trace) vu1TracePair(io, ctx, 0x{pc:x}u, cycle, q);")
+        if not full:  # (the tight translation hands a traced call to the full one)
+            lines.append(f"        if (io.trace) vu1TracePair(io, ctx, 0x{pc:x}u, cycle, q);")
         if model_stalls:
             reads = vf_reads(p)
             if reads:
-                lines.append("        cycle = std::max({cycle, " + ", ".join(f"ready[{r}]" for r in sorted(reads)) + "});")
+                # (nested: std::max of a list was a call, not inlined, ~9000 times)
+                expr = "cycle"
+                for r in sorted(reads):
+                    expr = f"std::max({expr}, ready[{r}])"
+                lines.append(f"        cycle = {expr};")
         if p.waitq:
             lines.append("        if (qWaiting) { q = qPending; qWaiting = false; }")
         elif p.reads_q or p.q_issue:
@@ -564,6 +572,10 @@ def emit_program(name, mem, labels, lines, full=None):
             else:
                 lines.append(f"        io.fault = 0x{pc + 8:x}u; next = 0x{pc + 8:x}u; goto finish;")
         lines.append("    }")
+    # vi0 is zero on the VU (nothing here writes it): read as the constant.
+    for k in range(first_line, len(lines)):
+        if "vi[0]" in lines[k] and "vi[0] =" not in lines[k]:
+            lines[k] = lines[k].replace("vi[0]", "0u")
     lines += ["    finish:",
               "        if (qWaiting) q = qPending;",
               "        ctx->vu0_q_bits = q;"]
