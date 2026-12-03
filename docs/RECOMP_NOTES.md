@@ -144,7 +144,7 @@ Each line: what stopped the run, and what answers it now.
   silent without `--mute`.
 - Sound: `--wav FILE` records the mixer's output (headless too, no device opened); the menus' music starts ~24 s from
   boot and level 1's sound from the save state on. Checked by numbers only so far (spectral flatness 0.05..0.15:
-  tonal, not noise; no clipping in the sampled windows).
+  tonal, not noise; no clipping in the sampled windows), then by ear: right.
 - Pictures: `build/bozo/codwaw.exe --hidden --frames N --capture-dir DIR --capture-frame F ...` (offscreen).
 - Traces: `COD5_GS_TRACE=1..3` (draws per frame, DMA starts, IMAGE packets), `COD5_DRAW_AT=<publish>` (one frame's
   draws), `COD5_DEBUG_QUAD=1`, `COD5_TEX_TRACE=1`, `COD5_TEX_DUMP=<dir>`, `COD5_TRACE_SIF=1` (the EE service the
