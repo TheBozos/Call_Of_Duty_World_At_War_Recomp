@@ -355,6 +355,24 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
 - `COD5_CRASH_TRACE=1` (runtime/cod5_crash.cpp): an unhandled crash prints its place and calls to stderr (nm addresses)
   and ends the process, with no report window.
 
+## PCSX2 compared
+
+PCSX2 driven to level 1 by `tools/pcsx2/pcsx2_route.py` (the port's menu captures as its route; README there), its
+game frames counted through PINE (`pcsx2_rate.py`), against the port's `--hidden` captures (2026-12-03):
+
+- **Frame rate: the console's game runs at 30.** PCSX2 holds 30 game frames/s throughout: the menus, the farm's
+  cutscene and the farm itself (29 - 31 each second, nothing lower over three minutes on the farm). The limiter's least
+  time is 1/30 s (rate 30 at 0x583b50) and PCSX2 never falls short of it. The port in a window holds the same 30 (57 - 60
+  host frames/s, two per game frame, on the farm): a 60 frames/s game would be the port's own change, not the
+  console's.
+- **Menus**: the same pictures, pair by pair, to a mean difference of 0.6 - 1.9 / 255.
+- **The farm's cutscene**: the same scene, framing and lighting (mean difference 5.4 / 255: the port draws at 960 x 720,
+  PCSX2 at 1x, softer).
+- **The intro movie** (Pearl Harbor, the globe, the enlistment) plays in PCSX2 after Select Difficulty; the port's
+  `--hidden` and headless runs skip movies by design (`COD5_MOVIES`), the window plays it.
+- **The farm in play**: the same scene; the port's camera stood a little nearer the farmhouse after the cutscene (no
+  input on either), the sky ~4% darker, the ground the same colour.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.

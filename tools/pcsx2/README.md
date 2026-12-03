@@ -1,0 +1,42 @@
+# PCSX2 references
+
+The port compared with the game in PCSX2 (`C:\Program Files\PCSX2`), as Breath_Of_Fire_Dragon_Quarter_Recomp and
+Shinobido_WOTN_Recomp do it (these tools come from there):
+
+- PCSX2 runs from its own data folder (`-datapath`, `COD5_PCSX2_DATA`): a copy of the BIOS, a `PCSX2.ini` with PINE on
+  (slot 28012), slot 1 on an empty card, Pad 1's buttons and d-pad bound to `SDL-0` .. `SDL-3` (the virtual pad's
+  index depends on the other pads plugged in) and both sticks to `SDL-1`. The shared Documents/PCSX2 settings are never
+  changed. The disc image: `COD5_ISO`, or the one at the repository's root.
+- Presses go through a virtual DualShock 4 (`vpad.py`: ViGEmBus, hidden by HidHide from every program but PCSX2;
+  `VPAD_VIGEM_CLIENT` names ViGEmClient.dll). It is given 3 s to settle before PCSX2 starts: plugged just before,
+  PCSX2 sometimes did not open it and no press reached the game.
+- Every PCSX2 gets every virtual pad's presses: `pcsx2_route.py` refuses to start while another PCSX2 runs, and stops
+  if one starts.
+
+Tools:
+
+- `pcsx2_route.py ROUTE OUTDIR [--seconds S] [--every E] [--then SCRIPT]`: boots the disc in PCSX2, captures its window
+  every E seconds (PrintWindow: no focus taken) and follows a route of the port's own captures: each step waits until
+  PCSX2's picture matches one, presses its button (again every 3 s while the screen stays: a menu ignores presses while
+  it comes up), and the screen must change before the next step is looked for.
+- `pcsx2_rate.py OUT.txt`: the game's frames each second in PCSX2 (PINE: the frame limiter's frame start, 0x4e8740,
+  changes once a game frame). Run beside `pcsx2_route.py`.
+- `compare.py PCSX2_DIR NATIVE_DIR OUT.png`: pairs each PCSX2 capture with the port's nearest by picture, PCSX2 | port |
+  difference, with the mean difference (0..255).
+- `pcsx2_capture.py`, `pad_script.py`: plain captures and pad scripts (the port's `--pad-script` form).
+
+The route to level 1 (the port's `--capture-dir` pictures, one step a line):
+
+```
+native/frame_001250.png CROSS   # the autosave notice
+native/frame_004150.png START   # the title
+native/frame_004650.png CROSS   # no save data
+native/frame_005450.png CROSS   # select profile
+native/frame_005950.png CROSS   # no save data
+native/frame_006550.png CROSS   # main menu: campaign
+native/frame_007650.png CROSS   # new game
+native/frame_008050.png CROSS   # difficulty
+native/frame_008450.png CROSS   # Basic Training
+```
+
+What it showed (2026-12-03) is in docs/RECOMP_NOTES.md, "PCSX2 compared".
