@@ -116,9 +116,10 @@ namespace cod5::vu1
         {
             if (!g_sink)
                 return;
-            static std::vector<uint8_t> packet;
-            packet.clear();
-            uint32_t at = qword & 0x3ffu;
+            // The packets follow one another in VU memory: counted here, copied once by the sink (into the GS stage's
+            // block), not gathered a qword at a time first.
+            const uint32_t first = qword & 0x3ffu;
+            uint32_t at = first, count = 0;
             for (int packets = 0; packets < 64; ++packets)
             {
                 uint64_t tag[2];
@@ -128,37 +129,43 @@ namespace cod5::vu1
                 if (!nreg)
                     nreg = 16;
                 const uint32_t qwords = flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
-                for (uint32_t k = 0; k <= qwords && k <= 1024; ++k)
-                {
-                    packet.insert(packet.end(), io.mem + at * 16u, io.mem + at * 16u + 16u);
-                    at = (at + 1) & 0x3ffu;
-                }
+                const uint32_t take = std::min(qwords, 1024u) + 1;
+                count += take;
+                at = (at + take) & 0x3ffu;
                 if ((tag[0] >> 15) & 1) // EOP
                     break;
             }
-            if (g_callNumber >= kTraceCall && g_callNumber < kTraceCall + 12)
-            {
-                std::printf("[cod5:vu1k] call %llu send %03x: %zu qwords;", (unsigned long long)g_callNumber, qword & 0x3ffu,
-                            packet.size() / 16);
-                for (size_t k = 0; k < packet.size() / 16 && k < 12; ++k)
-                {
-                    uint32_t w[4];
-                    std::memcpy(w, packet.data() + 16 * k, 16);
-                    std::printf(" [%x %x %x %x]", w[0], w[1], w[2], w[3]);
-                }
-                std::printf("%c", 10);
-            }
-            // COD5_VU1_HASH=1: a running hash of every packet the programs send, every 65536 packets (two builds' VU1
-            // translations compared on the same run).
             static const bool hashing = std::getenv("COD5_VU1_HASH") != nullptr;
-            if (hashing)
+            const bool traced = g_callNumber >= kTraceCall && g_callNumber < kTraceCall + 12;
+            if (traced || hashing)
             {
-                static uint64_t h = 0, n = 0;
-                h = bozo::hash::xxh64(packet.data(), packet.size(), h);
-                if ((++n & 0xffffu) == 0)
-                    std::printf("[cod5:vu1] hash after %llu packets: %016llx%c", (unsigned long long)n, (unsigned long long)h, 10);
+                static std::vector<uint8_t> packet;
+                packet.resize(16ull * count);
+                for (uint32_t k = 0; k < count; ++k)
+                    std::memcpy(packet.data() + 16ull * k, io.mem + ((first + k) & 0x3ffu) * 16u, 16);
+                if (traced)
+                {
+                    std::printf("[cod5:vu1k] call %llu send %03x: %zu qwords;", (unsigned long long)g_callNumber,
+                                qword & 0x3ffu, packet.size() / 16);
+                    for (size_t k = 0; k < packet.size() / 16 && k < 12; ++k)
+                    {
+                        uint32_t w[4];
+                        std::memcpy(w, packet.data() + 16 * k, 16);
+                        std::printf(" [%x %x %x %x]", w[0], w[1], w[2], w[3]);
+                    }
+                    std::printf("%c", 10);
+                }
+                // COD5_VU1_HASH=1: a running hash of every packet the programs send, every 65536 packets (two builds'
+                // VU1 translations compared on the same run).
+                if (hashing)
+                {
+                    static uint64_t h = 0, n = 0;
+                    h = bozo::hash::xxh64(packet.data(), packet.size(), h);
+                    if ((++n & 0xffffu) == 0)
+                        std::printf("[cod5:vu1] hash after %llu packets: %016llx%c", (unsigned long long)n, (unsigned long long)h, 10);
+                }
             }
-            g_sink(packet.data(), static_cast<uint32_t>(packet.size() / 16));
+            g_sink(io.mem, first, count);
         }
 
         // XGKICK starts a GIF transfer that reads VU memory while the program runs on: Asura's programs write the last of

@@ -231,7 +231,8 @@ namespace cod5::vu1
     // Where VIF1's DIRECT data and VU1's XGKICK packets go (runtime/bofdq_gs.cpp): a GIF stream's qwords, path 1
     // (XGKICK) or 2 (DIRECT).
     // XGKICK: one GIF packet chain (tags and data, qwords in order) to the GS reader as PATH1.
-    using GifSink = void (*)(const uint8_t *qwords, uint32_t count);
+    // An XGKICK's packets: `count` qwords of VU1 memory (`mem`, 1024 qwords) from qword `first`, wrapping at its end.
+    using GifSink = void (*)(const uint8_t *mem, uint32_t first, uint32_t count);
     void setGifSink(GifSink sink);
     // The program whose packets are being read (its index << 16 | its entry), and a program's name by that value.
     uint32_t source();

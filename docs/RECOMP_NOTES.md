@@ -335,6 +335,9 @@ frames/s before, 21.7 after the two changes below. The game thread is the limit 
   divide does; with both operands normal and the quotient well inside the normal range the host's divide is used,
   inline (no call, no 64-bit integer divide, no registers spilled around it); everything else takes the exact path.
   About 4% less wall time side by side.
+- **XGKICK copied once** (runtime/cod5_vu1.cpp `sendPacket`, cod5_gs.cpp `vu1Packet`): a kick's packets were gathered a
+  qword at a time into a vector, then copied into the GS stage's block; they are one run of VU memory (wrapping at its
+  end), now counted and copied straight into the block. 3% to 4% less wall time side by side.
 - Tried and left: the VU registers copied into locals per call (5% slower). Two VU1s taking alternate frames: the
   frames are not independent (the VIF registers may be per VU1, but VU data memory carries over from frame to frame,
   through the programs' own writes too, not only UNPACK's).

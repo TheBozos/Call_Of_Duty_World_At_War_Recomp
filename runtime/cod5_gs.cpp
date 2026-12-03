@@ -1445,7 +1445,7 @@ namespace cod5::gs
     namespace
     {
         // A GIF packet chain a VU1 program kicked (PATH1).
-        void vu1Packet(const uint8_t *qwords, uint32_t count)
+        void vu1Packet(const uint8_t *mem, uint32_t first, uint32_t count)
         {
             // COD5_GS_CALL=<n>: the vertices and triangles of VU1 call n's packets (and whether their batch is skipped).
             static const uint64_t debugCall = [] { const char *e = std::getenv("COD5_GS_CALL"); return e ? std::strtoull(e, nullptr, 10) : ~0ull; }();
@@ -1453,7 +1453,12 @@ namespace cod5::gs
             uint64_t *out = batchRecord(kRecPacket | uint64_t(count) << 8 | uint64_t(debug) << 40, 2 + 2ull * count);
             out[0] = cod5::vu1::source();
             out[1] = cod5::vu1::callNumber();
-            std::memcpy(out + 2, qwords, 16ull * count);
+            for (uint32_t done = 0; done < count;) // (at most two pieces: the packets may wrap at VU memory's end)
+            {
+                const uint32_t at = (first + done) & 0x3ffu, piece = std::min(count - done, 1024u - at);
+                std::memcpy(out + 2 + 2ull * done, mem + 16ull * at, 16ull * piece);
+                done += piece;
+            }
             batchMaybeFull();
         }
 
