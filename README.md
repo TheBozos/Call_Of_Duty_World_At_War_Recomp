@@ -35,7 +35,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Boot, memory card check, notices, title screen | ✅ (offscreen captures) |
 | Title screen and main menu (CAMPAIGN / OPTIONS, Campaign → New Game) | ✅ |
 | Movies (logos, attract, level intros) | ✅ played natively (FFmpeg) with their sound in the window; Start or Cross skips; headless runs skip them |
-| Sound and music | ⏳ untested (the modules run; nothing listened to yet) |
+| Sound and music | 🟡 recorded (`--wav`): menu music and level 1 sound play, tonal, not clipped; not yet checked by ear |
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
 | Level 1 loads and runs, HUD | ✅ (offscreen captures, ~30 frames/s) |
 | 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows; the end-of-frame glow is left out |
