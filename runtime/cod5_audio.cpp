@@ -2,6 +2,7 @@
 // .MIC streams), statically compiled from the player's disc (tools/cod5_bozo_audio.py) and run by BozoEngine's native
 // IRX host. The game reaches them through SIF RPC as on the console's IOP; no IOP is modelled. From Amplitude_Recomp's
 // runtime/amp_audio.cpp.
+#include "cod5_movie.h"
 #include "cod5_audio_modules.h"
 #include "cod5_port.h"
 #include "bozo/audio/mixer.h"
@@ -191,6 +192,10 @@ namespace cod5
     void installState(bozo::state::Sections &sections)
     {
         sections.add({"cod5", [](bozo::state::Archive &a) { sound->serialize(a); },
-                      [] { return sound ? sound->unsaveable() : std::string(); }});
+                      [] {
+                          if (cod5::movie::playing()) // its loop is native code inside Play: nothing to resume it from
+                              return std::string("a movie is playing");
+                          return sound ? sound->unsaveable() : std::string();
+                      }});
     }
 } // namespace cod5

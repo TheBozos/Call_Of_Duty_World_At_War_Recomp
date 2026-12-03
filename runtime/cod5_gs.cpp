@@ -1110,6 +1110,47 @@ namespace cod5::gs
         }
     } // namespace
 
+    void showPicture(std::shared_ptr<const bozo::render::Texture> picture)
+    {
+        auto &r = bozo::render::Renderer::instance();
+        const bozo::render::Screen s = screen();
+        if (!g_open)
+            r.beginFrame(s);
+        // The game's frame so far is dropped: the movie is the whole frame.
+        g_pending.clear();
+        g_gs.batch.clear();
+        g_gs.batchOpen = false;
+        Material m;
+        m.textured = true;
+        m.tex0 = 0x636f64356d6f7669ull;
+        m.textureFunction = Material::TextureFunction::Decal;
+        m.textureAlpha = false;
+        m.gsBlend = false;
+        m.blend = Material::Blend::Opaque;
+        m.depthTest = false;
+        m.depthWrite = false;
+        m.clampU = m.clampV = true;
+        static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const float x0 = s.originX, y0 = s.originY, x1 = x0 + s.width, y1 = y0 + s.height;
+        Vertex q[6];
+        const float xy[6][4] = {{x0, y0, 0, 0}, {x1, y0, 1, 0}, {x0, y1, 0, 1}, {x1, y0, 1, 0}, {x1, y1, 1, 1}, {x0, y1, 0, 1}};
+        for (int k = 0; k < 6; ++k)
+        {
+            q[k].x = xy[k][0];
+            q[k].y = xy[k][1];
+            q[k].u = xy[k][2];
+            q[k].v = xy[k][3];
+            q[k].z = 0;
+            q[k].rgba = 0x80808080u;
+        }
+        r.clearClip();
+        r.draw(m, kIdentity, q, 6, std::move(picture));
+        r.endFrame();
+        ++g_frames;
+        r.beginFrame(s);
+        g_open = true;
+    }
+
     void install(bozo::port::Registry &registry, bozo::libs::Libraries &libraries, uint8_t *ram, Runtime *rt)
     {
         cod5::vu1::setGifSink(vu1Packet);

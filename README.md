@@ -34,11 +34,11 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | VU1 (11 images) and VU0 (1 image) microprograms translated to C++ | ✅ running in level 1 (~4,500 VU1 calls a frame) |
 | Boot, memory card check, notices, title screen | ✅ (offscreen captures) |
 | Title screen and main menu (CAMPAIGN / OPTIONS, Campaign → New Game) | ✅ |
-| Movies (logos, attract, level intros) | ❌ skipped: the DLL's player is not replaced yet |
+| Movies (logos, attract, level intros) | ✅ played natively (FFmpeg) with their sound in the window; Start or Cross skips; headless runs skip them |
 | Sound and music | ⏳ untested (the modules run; nothing listened to yet) |
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
 | Level 1 loads and runs, HUD | ✅ (offscreen captures, ~30 frames/s) |
-| 3D in levels | 🟡 the scene is coherent and turns with the stick; too dark, some textures in wrong colours, sky box edges show, shadow/effect passes skipped |
+| 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows; the end-of-frame glow is left out |
 | Gameplay | ⏳ |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | ⏳ |
 | Save states | ⏳ untested |
@@ -63,6 +63,10 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 | Level 1, opening cutscene | Level 1, in game |
 |---|---|
 | <img src="docs/screenshots/level1_cutscene.png" width="420"> | <img src="docs/screenshots/level1_textures.png" width="420"> |
+
+| Level 1 intro movie | Level 1, the farm |
+|---|---|
+| <img src="docs/screenshots/level1_intro_movie.png" width="420"> | <img src="docs/screenshots/level1_farm.png" width="420"> |
 
 ## Building
 

@@ -5,6 +5,7 @@
 // handler, inline.
 #include "cod5_port.h"
 #include "cod5_gs.h"
+#include "cod5_movie.h"
 #include "bozo/ee/dispatcher.h"
 
 #include <cstdio>
@@ -27,13 +28,18 @@ namespace cod5
         void movieDllLoad(uint8_t *, R5900Context *ctx, Runtime *) { returnValue(ctx, 0); }
 
         // Asura_PS2_FMV::Play(path, ...) (0x245450): calls the DLL's PlayInternal through the import the SN linker patches
-        // (jal 0 at 0x245540). Answered as its own path without the DLL answers (1). The movies themselves (FFmpeg, the
-        // engine's MPEG decoder) are a later step: each one asked for is logged.
+        // (jal 0 at 0x245540). Played natively instead (runtime/cod5_movie.cpp: the PSS from the disc, FFmpeg's decoder,
+        // the port's audio stream) when movies are on, then answered 1 as its own path without the DLL answers.
         void moviePlay(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t path = ctx->r[4].uw[0] & 0x1ffffffu;
-            std::printf("[cod5:movie] vblank %llu: %s (not played yet)\n",(unsigned long long)bozo::port::vblankCount(rt),
-                        path ? reinterpret_cast<const char *>(ram + path) : "(null)");
+            const char *name = path ? reinterpret_cast<const char *>(ram + path) : "(null)";
+            const uint32_t ra = ctx->r[31].uw[0];
+            if (path && cod5::movie::enabled(rt))
+                cod5::movie::play(rt, ctx, name);
+            else
+                std::printf("[cod5:movie] vblank %llu: %s (skipped)\n", (unsigned long long)bozo::port::vblankCount(rt), name);
+            ctx->r[31].uw[0] = ra;
             returnValue(ctx, 1);
         }
 

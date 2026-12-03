@@ -50,9 +50,17 @@ the heap put the file: its load address is not fixed.
 
 The main program reaches the DLL through `Asura_PS2_FMV::Play` (0x245450): its `jal 0` at 0x245540 is the import the
 SN linker patches to `PlayInternal`. The movie wrapper (0x41fd40..) loads the DLL (0x245590), plays, unloads.
-Now: the DLL is never loaded (0x245590 answers 0) and `Play` answers 1, as its own path without the DLL does; each
-movie asked for is logged (`[cod5:movie]`). Next: the movies natively (FFmpeg) at that boundary, so the DLL's code is
-never needed; if more of the DLL were needed, it could be recompiled as an image of its own at a pinned base.
+The DLL is never loaded (0x245590 answers 0), and `Play` is replaced by a native player (`runtime/cod5_movie.cpp`):
+- It reads the PSS from the disc image and demuxes it itself.
+- Video goes to BozoEngine's MPEG-2 decoder (FFmpeg), and each picture is drawn as the whole frame for two game frames
+  (`bozo::port::frameEnd` from inside the override).
+- Sound: private stream 1 holds one sub-stream per language (`0xff 0xa0 0 n`). The logos carry three identical ones,
+  the level movies two that differ; sub-stream 0 (English) goes to the port's audio stream (`bozo::port::audioStream`).
+  Each track is Sony's PCM: SShd format 1, 48 kHz, stereo, left and right in 512-byte blocks.
+- Start or Cross skips (a button already held when the movie starts does not count). `Play` then answers 1.
+- Movies play when the run follows the host's clock (the window) or with `COD5_MOVIES=1`; `COD5_MOVIES=0` and headless
+  runs skip them, so pad scripts that count frames from boot keep their timing.
+- Save states are refused while one plays: its loop is native code with nothing to resume it from.
 
 ## USB: LGKBM.IRX is not used
 
