@@ -598,6 +598,29 @@ namespace cod5::tex
         };
         std::unordered_map<uint64_t, Cached> g_cache;
         std::unordered_map<uint64_t, std::shared_ptr<bozo::render::Texture>> g_byContent; // by the hash of what it reads
+        // Each 8 KB page's hash, kept until the page changes (its generation): a big texture's content is told by its
+        // pages' hashes, not by hashing all it reads again. The post effects read the whole store (a 1024 x 1024 T8 or
+        // CT16 view from block 0, through several palettes), and each frame's uploads change a page of it somewhere:
+        // re-hashed whole, 1 to 2 MB each, several times a frame, they were most of the GS stage's time in the Battle of
+        // Bure's foliage.
+        std::array<uint64_t, 512> g_pageHash{};
+        std::array<uint64_t, 512> g_pageHashGeneration{}; // the page's generation the hash is of (~0: none yet)
+        bool g_pageHashesValid = false;
+
+        uint64_t pageHash(uint32_t page)
+        {
+            if (!g_pageHashesValid)
+            {
+                g_pageHashGeneration.fill(~0ull);
+                g_pageHashesValid = true;
+            }
+            if (g_pageHashGeneration[page] != g_pageGeneration[page])
+            {
+                g_pageHash[page] = bozo::hash::xxh64(memBytes() + static_cast<size_t>(page) * 8192u, 8192, page);
+                g_pageHashGeneration[page] = g_pageGeneration[page];
+            }
+            return g_pageHash[page];
+        }
         // The texture TEX0 names, decoded from the store (cached by page changes): fromTex0's slow path.
         std::shared_ptr<const bozo::render::Texture> decode(uint64_t tex0);
     } // namespace
@@ -670,6 +693,9 @@ namespace cod5::tex
             }
             const uint32_t buffer = std::max(tbw, 1u);
             content = bozo::hash::xxh64(&tex0, 8, g_texa * 0x9e3779b97f4a7c15ull) ^ (static_cast<uint64_t>(psm) << 56);
+            // A big texture (256 KB or more read) by the hashes of the pages its blocks are in; a small one by its blocks.
+            const bool byPages = static_cast<uint64_t>(tw) * th * bitsPerPixel(psm) / 8u >= (256u << 10);
+            std::array<uint64_t, 8> pages{}; // (byPages) the pages read, a bit each
             for (uint32_t by = 0; by < th; by += bh)
                 for (uint32_t bx = 0; bx < tw; bx += bw)
                 {
@@ -681,8 +707,29 @@ namespace cod5::tex
                     case 1616: at = addr8(tbp, buffer, bx, by); break;
                     default: at = addr4(tbp, buffer, bx, by) / 2u; break;
                     }
-                    content = bozo::hash::xxh64(memBytes() + (at & 0x3fff00u), 256, content);
+                    if (byPages)
+                    {
+                        const uint32_t page = (at >> 13) & 511u;
+                        pages[page >> 6] |= 1ull << (page & 63u);
+                    }
+                    else
+                        content = bozo::hash::xxh64(memBytes() + (at & 0x3fff00u), 256, content);
                 }
+            if (byPages)
+            {
+                content = bozo::hash::xxh64(pages.data(), sizeof pages, content ^ 0x7061676573ull);
+                uint64_t hashes[64];
+                size_t n = 0;
+                for (uint32_t w = 0; w < 8; ++w)
+                    for (uint64_t bits = pages[w]; bits; bits &= bits - 1)
+                    {
+                        hashes[n++] = pageHash(w * 64 + static_cast<uint32_t>(std::countr_zero(bits)));
+                        if (n == 64)
+                            content = bozo::hash::xxh64(hashes, sizeof hashes, content), n = 0;
+                    }
+                if (n)
+                    content = bozo::hash::xxh64(hashes, n * sizeof(uint64_t), content);
+            }
             if (indexed)
                 content = bozo::hash::xxh64(pal, (bitsPerPixel(psm) == 8 ? 256u : 16u) * 4u, content);
             const auto known = g_byContent.find(content);
@@ -974,6 +1021,7 @@ namespace cod5::tex
         if (a.loading())
         {
             g_cache.clear(); // decoded from the store it had
+            g_pageHashesValid = false;
             g_uploaded.clear();
             g_byContent.clear();
             ++g_changes; // (the recent textures' quick check: none is good now)

@@ -506,6 +506,8 @@ int main(int argc, char **argv)
         menuHost.quit = [&] { host.requestStop(); };
 #ifdef COD5_WITH_WINDOW
         menuHost.video = window;
+        if (window && !windowOptions.hidden && bozo::app::configured())
+            menuHost.settings = (bozo::app::userDirectory() / "cod5.ini").string();
 #endif
         cod5::menu::install(&d.runtime(), std::move(menuHost));
         cod5::menu::installPad(host.libraries().pad);

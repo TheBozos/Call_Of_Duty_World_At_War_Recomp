@@ -624,3 +624,28 @@ Quit Game after Quit To Menu), and the window's video settings under Video Optio
   ends the run; the pause menu's Cheats -> Complete Mission (MissionSuccess, then the end-of-mission save); Video Options'
   rows applied at once. `COD5_MENU_TRACE=1` prints each frame's page as read; `COD5_TEST_WIDE=1` forces the Display Mode
   for captures.
+
+## Autosave, 60 frames/s and the post effects' texture checks (2026-12-04)
+
+- **Autosave.** The game's texts speak of "Autosaving data" and of re-enabling autosaves in the front end's options;
+  none speaks of saving at a checkpoint. Checked: The Race to Bastogne from its start state, on a card holding a save,
+  through "Checkpoint reached!": the card is the same, byte for byte. MissionSuccess on the same card: the end of
+  mission card writes the profile (`PRO_A_CP`) and the save's icon file. The save holds the campaign's progress
+  (Resume Game starts a level at its start); a checkpoint lives in memory, for Restart from Checkpoint.
+- **60 frames/s.** Asura's limiter (0x14b2f8) holds each frame to 1 / the float at 0x583b50 (30.0 in every level).
+  The game moves by the time it measures: with 60.0 there, the objective texts type out at the same pace over twice
+  the frames, and the player held forward for the same EE time walks the same ground (4.98 units at 30, 5.02 at 60,
+  Codename: Forager). Video Options' Frame Rate row (30 (Console) / 60, saved in the user folder's `cod5.ini`) writes
+  60.0 there at each frame end in a window; headless and recorded runs keep the console's 30. Cutscenes and the front
+  end keep their own 30 pictures a second. Every level's state in play, in a hidden window: 60, but the Battle of Bure's
+  foliage at 40, held by the GS stage thread (23.6 ms a frame).
+- **The GS stage's texture checks.** 60% of that thread's time was `cod5::tex::decode` without decoding: the post
+  effects read the whole GS memory as 1024 x 1024 textures from block 0 (T8 through several palettes, and CT16), and
+  each frame's uploads change a page of it somewhere, so the decoded texture's generation no longer matched and the
+  content check hashed all of it again, 1 to 2 MB each, several times a frame (about 8 MB a frame). A texture of 256 KB
+  or more is now told by its pages' hashes, each kept until its page changes. The GS stage: 23.6 -> 10.8 ms a frame
+  there, 60 frames/s held; the pictures identical to the build before's (two captures, no pixel different).
+- **Longer runs of every level.** Each level's state (Betio to Shuri Castle) ran 9,000 frames headless with god mode,
+  infinite ammo and a blind script (forward 200 frames, two shots, Cross, a turn, every 300 frames): no fault, no
+  unanswered call, no stall, each to the frame limit. That finds crashes and hangs, not a level that cannot be
+  finished: nobody has played the campaign through by hand.

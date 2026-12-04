@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace cod5::menu
@@ -15,6 +16,7 @@ namespace cod5::menu
     {
         std::function<void()> quit; // Quit Game's Yes: the run ends (the window closes)
         bool video = false;         // a window: the video settings' rows (a hidden or headless run has none)
+        std::string settings;       // the port's own settings file (cod5.ini: the frame rate), empty: not saved
     };
 
     // Before the run: the game's fonts' glyph tables read from the disc (the rows are off without them), and the host.

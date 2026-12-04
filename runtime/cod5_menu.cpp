@@ -14,8 +14,8 @@
 // - Video Options (both): the game's own Display Mode (Normal / Widescreen: in levels the game draws its 3D wider and
 //   its HUD and pause menu narrower, for a 16:9 screen; the window then shows the picture at 16:9, the front end's
 //   draws narrowed here, which the game leaves at 4:3, and the movies at 4:3 in the middle), then the window's settings:
-//   resolution, display, render scale, anti-aliasing, texture filtering, texture upscale, frame rate and pause when
-//   unfocused (applied and saved at once).
+//   resolution, display, render scale, anti-aliasing, texture filtering, texture upscale, the game's frame rate (30
+//   or 60), sync to monitor and pause when unfocused (applied and saved at once).
 // - Cheats: god mode, god mode for friendlies, infinite ammo (the developer console's toggles) and, in the pause
 //   menu, Complete Mission.
 // - Quit Game: No / Yes.
@@ -364,6 +364,52 @@ namespace cod5::menu
         Ui g_ui;
         std::atomic<uint64_t> g_frames{0};
 
+        // The game's frame rate: Asura's limiter holds each frame to 1 / the float at 0x583b50 (30 in every level). The
+        // game moves by the time measured, so at 60 it runs at the same speed, twice as smooth (walking holds the same
+        // pace; cutscenes keep their own 30). Saved in cod5.ini (frame_rate = 30 or 60).
+        constexpr uint32_t kFrameRate = 0x583b50u;
+        std::atomic<bool> g_rate60{false};
+        std::atomic<bool> g_rateChanged{false}; // the game thread writes the rate at its next frame end
+
+        void saveSettings()
+        {
+            if (g_host.settings.empty())
+                return;
+            if (FILE *f = std::fopen(g_host.settings.c_str(), "wb"))
+            {
+                std::fprintf(f, "# Call of Duty: World at War - Final Fronts (the port's own settings)%c", 10);
+                std::fprintf(f, "# frame_rate: 30 (the console's) or 60 (the game moves by the time measured: the same speed)%c", 10);
+                std::fprintf(f, "frame_rate = %d%c", g_rate60.load() ? 60 : 30, 10);
+                std::fclose(f);
+            }
+        }
+
+        void loadSettings()
+        {
+            if (g_host.settings.empty())
+                return;
+            FILE *f = std::fopen(g_host.settings.c_str(), "rb");
+            if (!f)
+                return;
+            char line[256];
+            while (std::fgets(line, sizeof line, f))
+            {
+                int rate = 0;
+                if (std::sscanf(line, " frame_rate = %d", &rate) == 1)
+                    g_rate60 = rate >= 60;
+            }
+            std::fclose(f);
+            g_rateChanged = true;
+        }
+
+        void setRate60(bool on)
+        {
+            g_rate60 = on;
+            g_rateChanged = true;
+            saveSettings();
+            std::printf("[cod5:menu] frame rate %d%c", on ? 60 : 30, 10);
+        }
+
         // The video settings' rows.
         struct Choice
         {
@@ -417,7 +463,8 @@ namespace cod5::menu
             out.push_back({"Texture Filtering", {"As PS2", "Trilinear", "2x Aniso", "4x Aniso", "8x Aniso", "16x Aniso"},
                            nearest(s.textureSmoothing, kSmoothing)});
             out.push_back({"Texture Upscale", {"Off", "2x", "4x"}, s.textureUpscale.factor >= 4 ? 2 : s.textureUpscale.factor >= 2 ? 1 : 0});
-            out.push_back({"Frame Rate", {"Game", "Monitor"}, s.frameRate == -1 ? 1 : 0});
+            out.push_back({"Frame Rate", {"30 (Console)", "60"}, g_rate60.load() ? 1 : 0});
+            out.push_back({"Sync to Monitor", {"Off", "On"}, s.frameRate == -1 ? 1 : 0});
             out.push_back({"Pause When Unfocused", {"Off", "On"}, s.pauseInBackground ? 1 : 0});
             return out;
         }
@@ -437,8 +484,9 @@ namespace cod5::menu
             case 3: s.antiAliasing = kSamples[value]; break;
             case 4: s.textureSmoothing = kSmoothing[value]; break;
             case 5: s.textureUpscale.factor = static_cast<uint8_t>(value == 2 ? 4 : value == 1 ? 2 : 1); break;
-            case 6: s.frameRate = value == 1 ? -1 : 0; break;
-            case 7: s.pauseInBackground = value == 1; break;
+            case 6: setRate60(value == 1); return;
+            case 7: s.frameRate = value == 1 ? -1 : 0; break;
+            case 8: s.pauseInBackground = value == 1; break;
             default: return;
             }
             video::post(s, true); // applied at the window's next frame and saved to video.ini
@@ -582,6 +630,7 @@ namespace cod5::menu
     void install(Runtime *rt, Host host)
     {
         g_host = std::move(host);
+        loadSettings();
         g_haveFonts = loadFonts(rt);
         if (!g_haveFonts)
             std::printf("[cod5:menu] the fonts' glyph tables were not found: the port's rows are off\n");
@@ -915,6 +964,7 @@ namespace cod5::menu
         if (ui.mode != Mode::Game && ui.page != page)
             ui = Ui{};
 
+        auto ownPageMode = [](Mode m) { return m == Mode::Cheats || m == Mode::Quit; };
         // The game's pieces to copy.
         Style st;
         const Line &lastRow = *rows.back();
@@ -939,7 +989,14 @@ namespace cod5::menu
         if (bar)
             st.bar = &draws[bar->draw];
         const float pitch = rows.size() >= 2 ? rows[rows.size() - 1]->y0 - rows[rows.size() - 2]->y0 : 25.0f;
-        const float rowPitch = std::clamp(pitch, 20.0f, 45.0f);
+        float rowPitch = std::clamp(pitch, 20.0f, 45.0f);
+        // (rows that would reach the footer, about 350, are drawn closer: Video Options' nine under Display Mode)
+        if (!centred && !ownPageMode(ui.mode))
+        {
+            const size_t count = entries(page).size();
+            if (count > 0 && lastRow.y0 + rowPitch * static_cast<float>(count) > 345.0f)
+                rowPitch = std::max(20.0f, (345.0f - lastRow.y0) / static_cast<float>(count));
+        }
         uint32_t grey = 0x80383838u;
         for (size_t k = 0; k < rows.size(); ++k)
             if (static_cast<int>(k) != selected)
@@ -1087,6 +1144,12 @@ namespace cod5::menu
             shown = on ? 1 : 0;
             bozo::app::setPictureAspect(on ? 16.0f / 9.0f : 0.0f);
             std::printf("[cod5:menu] Display Mode %s: the picture at %s\n", on ? "Widescreen" : "Normal", on ? "16:9" : "4:3");
+        }
+        // The frame rate: written each frame end while 60 (a level's load sets 30 again), 30 once when switched back.
+        if (g_rate60.load() || g_rateChanged.exchange(false))
+        {
+            const float rate = g_rate60.load() ? 60.0f : 30.0f;
+            std::memcpy(ram + kFrameRate, &rate, 4);
         }
         // The front end: no level's view (the word at 0x5980c0, the camera MouseAim turns, is 0 there).
         uint32_t view;
