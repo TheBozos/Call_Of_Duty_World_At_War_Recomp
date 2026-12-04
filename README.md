@@ -42,7 +42,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Gameplay | 🟡 level 1's first objectives played by pad script: walk to the target range, pick up the rifle (objective complete, checkpoint), aim down the sights and shoot |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable; the game runs at the console's 30 frames/s |
 | Save states | 🟡 save and load in level 1 (`--save-state-at`, `--load-state`), the GS memory, CLUT buffer, GS registers and VU1 included; older states still load |
-| Level 2 (Betio) | 🟡 loads after level 1 ("Continue to next level") and plays: the landing craft, the explosions, the beach with the M1 Garand; the rifle up close in the boat (before the first move) shows the sky through it, not checked against PCSX2 |
+| Level 2 (Betio) | 🟡 loads after level 1 ("Continue to next level", the title card) and plays: the landing craft under fire with the M1 Garand, the HUD and compass, explosions and smoke; not compared with PCSX2 yet |
 | Test cheats (`COD5_CHEATS=god,friends,ammo`, `COD5_CONSOLE=<frame>:MissionSuccess`) | 🟡 the game's own developer console toggles and commands: infinite ammo and the mission skip checked, god mode not checked yet |
 | Linux build | ⏳ |
 

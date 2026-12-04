@@ -77,6 +77,9 @@ namespace cod5::gs
             // The batch scales the frame so far (Cd x As / Cd x FIX with a factor above 1): drawn as the frame sampled and
             // modulated (0 when not).
             uint32_t frameScale = 0;
+            // The batch draws into the Z buffer as a frame (FBP inside it, a Z format): its colour is the depth written, its
+            // rows this many lines down the Z buffer (-1 when not).
+            int depthRows = -1;
             // TEST's AFAIL FB_ONLY / RGB_ONLY with a real alpha test: the colour is written for every pixel, the Z only where
             // the test passes. Drawn as two batches: the colour with no Z write, then the Z alone, alpha tested (zPass).
             bool zPass = false;
@@ -462,7 +465,7 @@ namespace cod5::gs
             if (m.colourMask == 0 && !m.depthWrite)
                 gs.skip = true;
             // Asura draws its frame into FBP 0 or 0x70 (512 wide; Flip shows it). Its other buffers in a level (three 128-wide
-            // alpha-only ones at FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures; FBP 0x118 drawn as Z24; others) are
+            // alpha-only ones at FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures; others) are
             // render targets: drawn into the renderer's auxiliary images, sampled where a texture reads their address.
             gs.toTarget = false;
             // Asura's depth fade (level 2's explosions): the Z buffer read as PSMZ16 and drawn into the display buffer as
@@ -471,7 +474,28 @@ namespace cod5::gs
             // colour, their black in G and B made red stripes 8 pixels wide over the whole frame), and the lookup with them.
             if (displayBuffer(static_cast<uint32_t>(gs.frame[c] & 0x1ffu)) && ((gs.frame[c] >> 24) & 0x3fu) != 0u)
                 gs.skip = true;
-            if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); !displayBuffer(fbp))
+            // Asura clears the lower half of the Z buffer before the first-person weapon (and again at the next frame's
+            // start) by drawing into FBP 0x118 as PSMZ24: the Z buffer (ZBP 0xe0) 0x38 pages = 224 lines down. Drawn as
+            // depth: the colour is the Z written, no colour. Drawn into an image of its own instead, the weapon's Z stayed,
+            // and the next frame's scene failed the depth test where the rifle had been (level 2's boat: the sky showed
+            // through in the rifle's shape).
+            gs.depthRows = -1;
+            {
+                const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu), fpsm = static_cast<uint32_t>(gs.frame[c] >> 24) & 0x3fu;
+                const uint32_t zbp = static_cast<uint32_t>(gs.zbuf[c] & 0x1ffu), fbw = static_cast<uint32_t>(gs.frame[c] >> 16) & 0x3fu;
+                if ((fpsm == 0x30u || fpsm == 0x31u) && fbw != 0 && fbp > zbp && (fbp - zbp) % fbw == 0 && (fbp - zbp) / fbw < 14u)
+                {
+                    gs.depthRows = static_cast<int>((fbp - zbp) / fbw * 32u);
+                    m.colourMask = 0;
+                    m.depthWrite = true;
+                    m.depthTest = false;
+                    m.gsBlend = false;
+                    m.blend = Material::Blend::Opaque;
+                    m.alphaTest = false;
+                    gs.zPass = false;
+                }
+            }
+            if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); gs.depthRows < 0 && !displayBuffer(fbp))
             {
                 if (glowTrick(fbp) && !distanceBlur(fbp, static_cast<uint32_t>(gs.frame[c] >> 16) & 0x3fu,
                                                     static_cast<uint32_t>(gs.frame[c] >> 24) & 0x3fu))
@@ -524,6 +548,11 @@ namespace cod5::gs
             v.x += s.originX;
             v.y += s.originY;
             v.z = g.z;
+            if (gs.depthRows >= 0) // drawn into the Z buffer as a frame: its rows further down, its colour the Z
+            {
+                v.y += static_cast<float>(gs.depthRows);
+                v.z = static_cast<float>(g.rgba & 0xffffffu);
+            }
             v.rgba = g.rgba;
             v.fog = g.fog / 255.0f;
             if ((attributes() >> 8) & 1) // FST: UV in texels
@@ -1248,57 +1277,79 @@ namespace cod5::gs
         // The draws of a frame that is complete, to show (publish).
         //
         // Asura double-buffers (FBP 0 and 0x70, Flip showing the one just finished) and its deferred renderer sends a
-        // frame's draws in DMA chunks while the next frame runs: how much of the frame's 2D (the compass, the hints, the
-        // objective's text) has reached the GS when the end of frame publishes depends on timing. The rest came at the
-        // start of the next publish, still drawing into the previous buffer, and was drawn under the next frame's 3D:
-        // the hints flickered, more as the frame rate fell. So while the game alternates buffers a frame is held until
-        // the next publish, the draws still made into its buffer are added to it, and it is shown then (the console too
-        // shows a buffer at the flip after it was drawn). A game drawing into one buffer only is shown as it comes.
-        std::vector<PendingDraw> g_held;
-        uint32_t g_heldBuffer = ~0u;
-        std::vector<PendingDraw> g_shown;
+        // frame's draws in DMA chunks while the next frame runs: what has reached the GS when the end of frame publishes
+        // depends on timing. A publish can end inside a frame (the rest of its 2D, the compass and the hints, comes at the
+        // start of the next one: drawn under the next frame's 3D, the hints flickered) or after the next frame has begun
+        // (level 2: the first-person rifle, drawn last into one buffer, was painted over by the next frame's sky and scene
+        // into the other, sent before the publish). So while the game alternates buffers the draws are queued and a frame
+        // is shown once the next one has begun: up to its last draw into its buffer before the first into the other (the
+        // end-of-frame chain's render-target draws can come before the glow's add into the frame), the draws after it the
+        // next frame's. The console too shows a buffer at the flip after it was drawn. A game drawing into one buffer only
+        // is shown as it comes.
+        std::vector<PendingDraw> g_held;  // draws not shown yet (while alternating)
+        std::vector<PendingDraw> g_shown; // the frame to show
+        constexpr uint32_t kRepeat = 0xfffffffeu; // a frame of one draw from this source: none, the last picture stays
+        bool repeatFrame(const std::vector<PendingDraw> &shown) { return shown.size() == 1 && shown[0].source == kRepeat; }
         uint32_t bufferOf(const PendingDraw &d) { return static_cast<uint32_t>(d.frame & 0x1ffu); }
         std::vector<PendingDraw> &completeFrame()
         {
-            // The buffer this publish drew into most, and whether the game alternates (the last one was the other).
+            // The buffer this publish drew into most, and whether the game alternates (the last one was the other, or both
+            // were drawn into).
             size_t counts[2] = {0, 0};
             for (const PendingDraw &d : g_pending)
                 if (displayBuffer(bufferOf(d)))
                     ++counts[bufferOf(d) == 0 ? 0 : 1];
             const uint32_t current = counts[0] + counts[1] == 0 ? ~0u : counts[1] > counts[0] ? 0x70u : 0u;
             static uint32_t last = ~0u;
-            const bool alternating = current != ~0u && last != ~0u && current != last;
+            const bool alternating = (current != ~0u && last != ~0u && current != last) || (counts[0] && counts[1]);
             if (current != ~0u)
                 last = current;
-            g_shown.clear();
-            if (alternating && !g_held.empty() && current != g_heldBuffer)
+            static int alternatingFor = 0; // publishes since the game last alternated (it keeps on between them)
+            alternatingFor = alternating ? 0 : alternatingFor + 1;
+            for (PendingDraw &d : g_pending)
+                g_held.push_back(std::move(d));
+            if (alternatingFor > 2)
             {
-                // The held frame, with the draws at the start still into its buffer (its tail), is complete. The tail
-                // runs to the last draw into the held buffer before the first into the current one: the end-of-frame
-                // chain's render-target draws can come before its last one (the glow's add, published after them).
-                size_t tail = 0;
-                for (size_t i = 0; i < g_pending.size() && bufferOf(g_pending[i]) != current; ++i)
-                    if (bufferOf(g_pending[i]) == g_heldBuffer)
-                        tail = i + 1;
                 g_shown = std::move(g_held);
-                for (size_t i = 0; i < tail; ++i)
-                    g_shown.push_back(std::move(g_pending[i]));
-                g_held.assign(std::make_move_iterator(g_pending.begin() + static_cast<std::ptrdiff_t>(tail)),
-                              std::make_move_iterator(g_pending.end()));
-                g_heldBuffer = current;
+                g_held.clear();
                 return g_shown;
             }
-            // Not alternating (or just starting to): shown as it comes, after a frame still held.
-            g_shown = std::move(g_held);
-            g_held.clear();
-            g_heldBuffer = ~0u;
-            if (alternating) // held from now on: this one again at the next publish, with its tail (shown twice, once)
+            // The newest complete frame in the queue (older ones are dropped: each frame draws the whole screen).
+            size_t start = 0, begin = 0, end = 0;
+            for (;;)
             {
-                g_held = g_pending;
-                g_heldBuffer = current;
+                size_t f = start;
+                while (f < g_held.size() && !displayBuffer(bufferOf(g_held[f])))
+                    ++f;
+                if (f == g_held.size())
+                    break;
+                const uint32_t buffer = bufferOf(g_held[f]);
+                size_t k = f + 1, lastInto = f;
+                for (; k < g_held.size(); ++k)
+                {
+                    const uint32_t b = bufferOf(g_held[k]);
+                    if (b == buffer)
+                        lastInto = k;
+                    else if (displayBuffer(b))
+                        break;
+                }
+                if (k == g_held.size())
+                    break; // the frame in the queue's last buffer: not complete until the next one begins
+                begin = start;
+                end = lastInto + 1;
+                start = end;
             }
-            for (PendingDraw &d : g_pending)
-                g_shown.push_back(std::move(d));
+            g_shown.clear();
+            if (end == 0)
+            {
+                // None complete yet: nothing to show, the picture shown last stays (kRepeat).
+                g_shown.emplace_back();
+                g_shown.back().source = kRepeat;
+                return g_shown;
+            }
+            g_shown.assign(std::make_move_iterator(g_held.begin() + static_cast<std::ptrdiff_t>(begin)),
+                           std::make_move_iterator(g_held.begin() + static_cast<std::ptrdiff_t>(end)));
+            g_held.erase(g_held.begin(), g_held.begin() + static_cast<std::ptrdiff_t>(end));
             return g_shown;
         }
 
@@ -1408,6 +1459,8 @@ namespace cod5::gs
         // A closed frame's draws, to the renderer (the game's thread).
         void drawFrame(std::vector<PendingDraw> &shown)
         {
+            if (repeatFrame(shown))
+                return;
             auto &r = bozo::render::Renderer::instance();
             const bozo::render::Screen s = screen();
             if (!g_open)
@@ -1638,7 +1691,7 @@ namespace cod5::gs
             }
             g_pending.clear();
             g_held.clear();
-            g_heldBuffer = ~0u;
+            g_shown.clear();
             gs.batch.clear();
             gs.batchOpen = false;
             gs.queued = 0;
@@ -1663,7 +1716,7 @@ namespace cod5::gs
         }
         g_pending.clear();
         g_held.clear();
-        g_heldBuffer = ~0u;
+        g_shown.clear();
         g_gs.batch.clear();
         g_gs.batchOpen = false;
         Material m;

@@ -262,10 +262,21 @@ skipped):
 - Checked: the level loads and plays from the landing craft. Pushing the stick takes the player on with the M1
   Garand (HUD, compass), the explosions and smoke draw, and a plane flies over. `level2.state` (frame 16490, the boat
   at the beach) is kept outside the repository with the others.
-- Open: until the first move, the rifle up close in the boat draws dark with the sky showing through it. This is not
-  checked against PCSX2. Two leads were ruled out: the frame's reads of the Z buffer's address (block 0x1c00 into FBP
-  0x180, added seven times) change nothing there when left out, and a level 1 cutscene keeps a real texture at that
-  address.
+- **The rifle drawn as sky, the HUD and the explosions missing**: two faults, one look.
+  - Asura double-buffers (FBP 0 and 0x70) and sends a frame's draws while the next frame runs. In level 2 the next
+    frame's first draws (the sky, then part of the scene into the other buffer) reached the GS before the end of frame.
+    The port held the frame with those draws at its end, and they painted over the frame's last draws: the rifle, the
+    HUD and the effects. Now, while the game alternates, the draws are queued and a frame is shown once the next one
+    has begun: up to its last draw into its buffer before the first into the other. The rest waits for the next end of
+    frame; if no frame is complete, the last picture stays.
+  - Before the first-person weapon, and again at the next frame's start, Asura clears the lower half of the Z buffer
+    by drawing into FBP 0x118 as PSMZ24: the Z buffer (ZBP 0xe0) 0x38 pages, 224 lines, down. The port drew that into
+    an image of its own, so the rifle's Z stayed and the next frame's scene failed the depth test in the rifle's shape,
+    showing the sky. Such a draw is now a depth write: its colour is the Z, its rows moved down, no colour written.
+  - The level 1, rifle range and front-end captures are byte for byte the same with both. Loading level 2 now shows the
+    "Betio Assault" title card instead of a stale frame.
+- Open: god mode is not checked against damage. In 5,500 frames of pushing forward from the boat, the player stays
+  behind the landing craft's wall and takes none.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
