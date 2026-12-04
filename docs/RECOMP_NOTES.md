@@ -246,9 +246,26 @@ player block is [[0x5980c0] + 0x68]. A copy of the player's position (x, height,
 The game rewrites that copy every frame from a source that RAM, the scratchpad and VU0 memory do not hold in the same
 form, so a teleport is not possible yet.
 
-**Level 2 does not load yet**: after "Continue to next level" (frame ~13900 of a MissionSuccess run from the level 1
-state) `FMV/NTSC/L2.pss` is skipped. The main loop then waits at 0x257dc8 for VIF1's DMA to end (it sets D_PCR's CPC1
-and spins on BC0F), and the engine stops the run after 600 fields with no frame end.
+Level 2 (Betio), reached with MissionSuccess in level 1 and "Continue to next level" (~frame 13900; `FMV/NTSC/L2.pss`
+skipped):
+- **The load stalled**. Asura's deferred renderer (0x257d40..) waits for VIF1 once its queue is empty: D_PCR = 2, then
+  BC0F until CPCOND0. BozoEngine's model of CPCOND0 counts a completion only until a FlushCache or a D_STAT store
+  clears it. Loading level 2 reached the wait with VIF1's completion forgotten, so BC0F spun until the watchdog
+  ("no game frame ended for 600 fields", pc 0x257dc8). The I/O library completes every transfer as it starts, so the
+  port now says so (`Registry::transfersAlwaysDone`, `runtime/cod5_port.cpp`). The level 1 and front-end captures
+  are byte for byte the same with it.
+- **Red stripes 8 pixels wide over the whole frame in explosions**: Asura's depth fade. It reads the Z buffer as
+  PSMZ16, draws it into the display buffer as PSMCT16 (FBMSK 0x3fff, sprites in 8-pixel columns) to put depth bytes in
+  the frame's alpha, then reads the frame as PSMT8H through a CLUT, at vertex alpha 0x20. The port drew the 16-bit
+  pass as colour: black in G and B, only R left. This is a trick of the GS's memory layout, like the glow's trick
+  pages, so both passes are now left out. The fade is lost (at most a quarter of the CLUT's colour, by depth).
+- Checked: the level loads and plays from the landing craft. Pushing the stick takes the player on with the M1
+  Garand (HUD, compass), the explosions and smoke draw, and a plane flies over. `level2.state` (frame 16490, the boat
+  at the beach) is kept outside the repository with the others.
+- Open: until the first move, the rifle up close in the boat draws dark with the sky showing through it. This is not
+  checked against PCSX2. Two leads were ruled out: the frame's reads of the Z buffer's address (block 0x1c00 into FBP
+  0x180, added seven times) change nothing there when left out, and a level 1 cutscene keeps a real texture at that
+  address.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the

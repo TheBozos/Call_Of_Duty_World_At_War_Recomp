@@ -318,7 +318,9 @@ namespace cod5::gs
                 const float tw = static_cast<float>(1u << ((tex0 >> 26) & 15u)), th = static_cast<float>(1u << ((tex0 >> 30) & 15u));
                 gs.uvScale[0] = gs.uvScale[1] = 1.0f;
                 bool sampled = false;
-                if (tbp == 0 || tbp == 0x70u * 32u)
+                if ((tbp == 0 || tbp == 0x70u * 32u) && ((tex0 >> 20) & 0x3fu) == 0x1bu)
+                    gs.skip = true; // (the depth fade's lookup: a display buffer's alpha read as PSMT8H; see below)
+                else if (tbp == 0 || tbp == 0x70u * 32u)
                 {
                     const bozo::render::Screen sc = screen();
                     m.fromFrame = 1;
@@ -463,6 +465,12 @@ namespace cod5::gs
             // alpha-only ones at FBP 0xe0, 0xe8, 0xf0: shadow / stencil textures; FBP 0x118 drawn as Z24; others) are
             // render targets: drawn into the renderer's auxiliary images, sampled where a texture reads their address.
             gs.toTarget = false;
+            // Asura's depth fade (level 2's explosions): the Z buffer read as PSMZ16 and drawn into the display buffer as
+            // PSMCT16 (FBMSK 0x3fff, 8-pixel sprite columns) puts depth bytes in the frame's alpha, which a PSMT8H read of
+            // the frame then looks up in a CLUT. A trick of the GS's memory layout: the 16-bit draws left out (drawn as
+            // colour, their black in G and B made red stripes 8 pixels wide over the whole frame), and the lookup with them.
+            if (displayBuffer(static_cast<uint32_t>(gs.frame[c] & 0x1ffu)) && ((gs.frame[c] >> 24) & 0x3fu) != 0u)
+                gs.skip = true;
             if (const uint32_t fbp = static_cast<uint32_t>(gs.frame[c] & 0x1ffu); !displayBuffer(fbp))
             {
                 if (glowTrick(fbp) && !distanceBlur(fbp, static_cast<uint32_t>(gs.frame[c] >> 16) & 0x3fu,

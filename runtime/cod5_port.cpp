@@ -96,5 +96,12 @@ namespace cod5
         // runtime/cod5_gs.cpp reads each started chain (Libraries::dmaStarted).
         if (const char *v = std::getenv("COD5_NATIVE_GRAPHICS"); v && v[0] == '1')
             r.nativeGraphics(&nativeInstruction);
+        // No transfer is ever left in flight: the I/O library completes each one as it starts (the movies are native, so
+        // the IPU's channel is not used). Asura's deferred renderer (0x257d40..) waits for VIF1 with D_PCR = 2 and BC0F
+        // once its queue is empty. The engine's CPCOND0 model forgets completions after a FlushCache, and the game's
+        // D_STAT stores clear them. Loading level 2 then reached that wait with VIF1's completion forgotten, and BC0F
+        // spun until the watchdog (frame ~13900 after level 1's "Continue to next level"). Level 1 and the front end
+        // draw the same with this on.
+        r.transfersAlwaysDone();
     }
 } // namespace cod5

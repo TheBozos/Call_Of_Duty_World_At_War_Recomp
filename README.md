@@ -42,7 +42,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Gameplay | 🟡 level 1's first objectives played by pad script: walk to the target range, pick up the rifle (objective complete, checkpoint), aim down the sights and shoot |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable; the game runs at the console's 30 frames/s |
 | Save states | 🟡 save and load in level 1 (`--save-state-at`, `--load-state`), the GS memory, CLUT buffer, GS registers and VU1 included; older states still load |
-| Level 2 and on | ❌ level 1 ends ("Mission Successful", "Continue to next level"), then the loading of level 2 stalls (VIF1's DMA never ends) |
+| Level 2 (Betio) | 🟡 loads after level 1 ("Continue to next level") and plays: the landing craft, the explosions, the beach with the M1 Garand; the rifle up close in the boat (before the first move) shows the sky through it, not checked against PCSX2 |
 | Test cheats (`COD5_CHEATS=god,friends,ammo`, `COD5_CONSOLE=<frame>:MissionSuccess`) | 🟡 the game's own developer console toggles and commands: infinite ammo and the mission skip checked, god mode not checked yet |
 | Linux build | ⏳ |
 
@@ -65,6 +65,10 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 | Level 1, the farm (distance blur and glow) | Level 1, the M1 Garand picked up at the target range |
 |---|---|
 | <img src="docs/screenshots/level1_farm.png" width="420"> | <img src="docs/screenshots/level1_rifle.png" width="420"> |
+
+| Level 2, the landing craft under fire | Level 2, on the beach |
+|---|---|
+| <img src="docs/screenshots/level2_landing.png" width="420"> | <img src="docs/screenshots/level2_beach.png" width="420"> |
 
 ## Building
 
