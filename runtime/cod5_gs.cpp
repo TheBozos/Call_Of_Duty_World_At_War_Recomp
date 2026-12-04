@@ -9,6 +9,7 @@
 // the GIF packets' register writes as the GS would, each primitive a native renderer draw; the VIF1 chain's completion
 // is the DMAC interrupt the game's handler waits for. sceGsSyncV publishes the frame. VU1 programs (MSCAL) are not run
 // yet: counted (COD5_GS_TRACE=1).
+#include "cod5_cheats.h"
 #include "cod5_gs.h"
 #include "cod5_port.h"
 #include "cod5_vu1.h"
@@ -1510,6 +1511,7 @@ namespace cod5::gs
         // draws are published and the engine's frame ends.
         void endFrame(uint8_t *ram, R5900Context *ctx, Runtime *rt)
         {
+            cod5::cheats::endFrame(ram, ctx, rt);
             func_0x259618(ram, ctx, rt);
             publish();
             bozo::port::frameEnd(rt, ctx);

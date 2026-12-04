@@ -225,6 +225,31 @@ START, the card is checked, the data loads ("Load successful.") and the main men
 **Resume Game**, and New Game asks before it overwrites the progress. Resume Game loads the card again, asks for the
 difficulty and starts level 1 without the intro movie. Not checked yet: the autosave at checkpoints once a save exists.
 
+Test cheats (`runtime/cod5_cheats.cpp`, off unless asked for). The retail executable still holds Asura's developer
+console. Its command names and help texts are UTF-16 at 0x4c2400..0x4c6000: GodMode, InfAmmo, MissionSuccess, Map,
+GiveWeapon, FlyCam and more. A retail PS2 has no way to reach it.
+- `COD5_CHEATS=god,friends,ammo`: the console's toggles are bytes of the profile options at 0x52e200 (a static global).
+  They are + 0xe88 god mode, + 0xe89 god mode for friendlies and + 0xe8a infinite ammo. The damage functions (0x340a..,
+  0x342d..) return early while + 0xe88 is set. The port sets the bytes every frame. Checked: infinite ammo (two shots,
+  the clip stays at 8; 6 without the cheat). God mode is not checked yet: the part of level 1 that was played has no
+  damage.
+- `COD5_CONSOLE=<frame>:<command>`: a console command, run at Asura's end of frame. Each command is a function that
+  takes one argument (non-zero: print its help); the port calls it with 0, on a copy of the game thread's context
+  (BozoEngine kernel.md section 3b). Commands: MissionSuccess (0x3171f8), MissionCutscene (0x317690), Checkpoint,
+  Respawn, Restart. Checked: MissionSuccess in level 1 shows "Mission Successful", offers the save, then "Continue to
+  next level". FlyCam (0x317ad0) changed nothing visible and is left out.
+- `COD5_POKE=<frame>:<addr>=<value>`: a word written at a frame's end; the address can follow pointers
+  (`5980c0>70>14`).
+
+Found by RAM diffs, for later: the current weapon's clip and reserve are at [player + 0x75c] (+ 0, + 4), where the
+player block is [[0x5980c0] + 0x68]. A copy of the player's position (x, height, z) is at [[0x5980c0] + 0x70] + 0x14.
+The game rewrites that copy every frame from a source that RAM, the scratchpad and VU0 memory do not hold in the same
+form, so a teleport is not possible yet.
+
+**Level 2 does not load yet**: after "Continue to next level" (frame ~13900 of a MissionSuccess run from the level 1
+state) `FMV/NTSC/L2.pss` is skipped. The main loop then waits at 0x257dc8 for VIF1's DMA to end (it sets D_PCR's CPC1
+and spins on BC0F), and the engine stops the run after 600 fields with no frame end.
+
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
   2043-pair one), so micro memory as a whole matches no image. A call's program is the image whose words match micro

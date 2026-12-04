@@ -6,6 +6,7 @@
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/free_host.h"
 #include "bozo/port.h"
+#include "cod5_cheats.h"
 #include "cod5_crash.h"
 #include "cod5_gs.h"
 #include "cod5_functions.h"
@@ -446,6 +447,7 @@ int main(int argc, char **argv)
             hints.apply(d.runtime().memory.ram());
         }
 #endif
+        cod5::cheats::apply(d.runtime().memory.ram(), f);
         // COD5_WATCH=<addr>[,<addr>...]: a 32-bit word of the game's RAM each, logged when it changes (at frame ends).
         static const std::vector<uint32_t> watch = []
         {
@@ -518,7 +520,7 @@ int main(int argc, char **argv)
         if (!dumpRam.empty())
             if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
             {
-                std::fwrite(d.runtime().memory.ram(), 1, 0x2000000u, f);
+                std::fwrite(d.runtime().memory.ram(), 1, bozo::kFlatBytes, f); // RAM, then the scratchpad and VU0 data memory
                 std::fclose(f);
             }
         std::printf("[cod5] frames=%llu end=%s\n", (unsigned long long)frames, host.endReason().c_str());

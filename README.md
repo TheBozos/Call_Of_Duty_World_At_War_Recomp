@@ -42,6 +42,8 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Gameplay | 🟡 level 1's first objectives played by pad script: walk to the target range, pick up the rifle (objective complete, checkpoint), aim down the sights and shoot |
 | Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable; the game runs at the console's 30 frames/s |
 | Save states | 🟡 save and load in level 1 (`--save-state-at`, `--load-state`), the GS memory, CLUT buffer, GS registers and VU1 included; older states still load |
+| Level 2 and on | ❌ level 1 ends ("Mission Successful", "Continue to next level"), then the loading of level 2 stalls (VIF1's DMA never ends) |
+| Test cheats (`COD5_CHEATS=god,friends,ammo`, `COD5_CONSOLE=<frame>:MissionSuccess`) | 🟡 the game's own developer console toggles and commands: infinite ammo and the mission skip checked, god mode not checked yet |
 | Linux build | ⏳ |
 
 ## Screenshots
