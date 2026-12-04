@@ -275,8 +275,12 @@ skipped):
     showing the sky. Such a draw is now a depth write: its colour is the Z, its rows moved down, no colour written.
   - The level 1, rifle range and front-end captures are byte for byte the same with both. Loading level 2 now shows the
     "Betio Assault" title card instead of a stale frame.
-- Open: god mode is not checked against damage. In 5,500 frames of pushing forward from the boat, the player stays
-  behind the landing craft's wall and takes none.
+- God mode checked: R2 throws a frag grenade, and dropped at the player's feet in the boat (looking down) it ends the
+  run with "Mission Failed: You were killed by a Grenade". With `COD5_CHEATS=god` the same grenade gives the red
+  damage screen and "Find cover before taking more damage", and the player lives. (L2 is the smoke grenade, Circle
+  crouches.)
+- Open: the way out of the landing craft. Pushing forward with jumps lifts the view over its wall (the beach, the
+  barbed wire, soldiers running) but the player falls back each time.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
