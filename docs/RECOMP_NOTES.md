@@ -303,7 +303,11 @@ MMAG and MMIN nearest, K -4.9, a 256 x 256 texture stretched about six times.
   depth buffer of its own, where every pixel passed: near soldiers in the top half were hazed and the haze stopped
   dead at line 230, and the snow in play looked washed out. A draw into a target at the Z buffer's address now sets
   `Material::frameDepth` (the target tests the main frame's depth; it takes the frame's size). Level 1's farm draws
-  as before (the A/B differs only where the grass sways); the haze in the snow levels now sits on the horizon.
+  as before; the haze in the snow levels now sits on the horizon. FBP 0xe0 is also a 128-wide alpha-only buffer
+  (FBW 2), the blob shadows' mask. Both were one image, sized by whichever was drawn first (the haze in every level
+  so far, so the mask was drawn into a 512 x 448 image and sampled from its corner). Each is an image of its own now
+  (keyed by FBW 8 / other), the mask at its 128 x 128: the edges of the soldiers' shadows on level 1's farm change by
+  a pixel, nothing else.
 - **The Rhine darkened and green**: its end of frame grades colour with another trick of the GS's memory. In the
   chain's base (0x150, FBW 8) FIX passes build the frame's grey in the blue channel (R, G, B x 0x2b, 0x2a, 0x2b in
   128ths), then each of the base's 56 pages is read back as PSMT8 (TBP = FBP, sprites starting at u 8, v 0: the

@@ -294,7 +294,13 @@ namespace cod5::gs
         // A buffer of the chain (base .. base + 0x6f).
         bool glowChain(uint32_t fbp) { return fbp >= g_glowBase && fbp < g_glowBase + 0x70u; }
         // A target's key: the chain's buffers from 0x150 whatever its base (one set of images for the cutscene and play).
-        uint32_t targetKey(uint32_t fbp) { return glowChain(fbp) ? fbp - g_glowBase + 0x150u : fbp; }
+        // FBP 0xe0 is two buffers: the Z buffer read and written as a 512-wide frame (FBW 8: the horizon haze's alpha) and a
+        // 128-wide alpha-only one (FBW 2: a shadow mask), each an image of its own (one image, sized by whichever came
+        // first, put the other's draws at the wrong scale).
+        uint32_t targetKey(uint32_t fbp, uint32_t bw = 0)
+        {
+            return glowChain(fbp) ? fbp - g_glowBase + 0x150u : fbp == 0xe0u && bw == 8u ? 0x100e0u : fbp;
+        }
         // The colour grade (The Rhine; docs/RECOMP_NOTES.md): FIX passes put the frame's grey in the base's blue channel
         // (FBW 8), then each of its pages is read back as PSMT8 into its own red, green and alpha (FBMSK 0x00ff0000),
         // sprites in the GS's byte layout that read the blue byte: the grey through the CLUT's curve.
@@ -315,7 +321,8 @@ namespace cod5::gs
         bool displayBuffer(uint32_t fbp) { return fbp == 0u || fbp == 0x70u; }
         Target *targetFor(uint32_t fbp, uint64_t frame, uint64_t scissor)
         {
-            auto found = g_targets.find(targetKey(fbp));
+            const uint32_t key = targetKey(fbp, static_cast<uint32_t>(frame >> 16) & 0x3fu);
+            auto found = g_targets.find(key);
             if (found != g_targets.end())
                 return &found->second;
             const size_t n = g_targets.size();
@@ -328,7 +335,7 @@ namespace cod5::gs
             t.height = static_cast<uint16_t>(std::min<uint32_t>(((scissor >> 48) & 0x7ffu) + 1u, 1024u));
             if (trace())
                 std::printf("[cod5:gs] render target FBP %#x: image %u, %ux%u\n", fbp, t.image, t.width, t.height);
-            return &g_targets.emplace(targetKey(fbp), t).first->second;
+            return &g_targets.emplace(key, t).first->second;
         }
 
         // The material from the GS registers of the primitive's context.
@@ -432,7 +439,7 @@ namespace cod5::gs
                     gs.skip = true; // (the glow's trick pages, and reads at offsets inside them: 32/24/16-bit. The
                                     // chain's memory overlaps the 4- and 8-bit textures at block 0x3000 on, read as textures.)
                 else if ((tbp & 31u) == 0 && !(glowChain(tbp / 32u) && ((tex0 >> 20) & 0x3fu) > 2u))
-                    if (const auto found = g_targets.find(targetKey(tbp / 32u)); found != g_targets.end())
+                    if (const auto found = g_targets.find(targetKey(tbp / 32u, static_cast<uint32_t>(tex0 >> 14) & 0x3fu)); found != g_targets.end())
                     {
                         m.fromFrame = 1;
                         m.source = found->second.image;
@@ -589,7 +596,7 @@ namespace cod5::gs
                     // byte): its depth test is against the scene's Z, as the GS's is. The haze's band (z 16, GEQUAL) then
                     // marks only the far pixels; tested against the image's own depth it marked every pixel of the top
                     // 224 lines, and near things there were hazed down to a hard line across the middle (Ettelbruck).
-                    if (fbp == static_cast<uint32_t>(gs.zbuf[c] & 0x1ffu))
+                    if (fbp == static_cast<uint32_t>(gs.zbuf[c] & 0x1ffu) && ((gs.frame[c] >> 16) & 0x3fu) == 8u)
                     {
                         m.frameDepth = true;
                         m.targetWidth = m.targetHeight = 0; // the frame's size, as a target sharing its depth must be
