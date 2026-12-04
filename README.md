@@ -36,7 +36,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Title screen and main menu (CAMPAIGN / OPTIONS, Campaign → New Game) | ✅ |
 | Movies (logos, attract, level intros) | ✅ played natively (FFmpeg) with their sound in the window; Start or Cross skips; headless runs skip them |
 | Sound and music | ✅ menu music, level 1 sound and the movies' soundtracks (recorded with `--wav` and checked by ear) |
-| Memory card saves | ⏳ untested (the game reads an empty card and says so) |
+| Memory card saves | ✅ Save Progress writes the card; a new run loads it and offers Resume Game (autosave at checkpoints not checked yet) |
 | Level 1 loads and runs, HUD and tutorial text | ✅ (about full speed on the farm on the test machine, in a window: VU1 and the GS drawing on threads of their own) |
 | 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows, with the end-of-frame distance blur and glow |
 | Gameplay | 🟡 level 1's first objectives played by pad script: walk to the target range, pick up the rifle (objective complete, checkpoint), aim down the sights and shoot |

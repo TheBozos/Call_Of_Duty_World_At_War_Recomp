@@ -216,6 +216,15 @@ first view to the target range (the compass's star on its centre there), Square 
 R1 fires (8 rounds down to 4). The compass leaves the HUD once the tutorial's texts are done, as in PCSX2. The right
 stick turns fast: 6 frames held turn ~90 degrees.
 
+Memory card saves (2026-12-04, `--card-dir`): the route above never writes the card. The first "No save data" screens
+are passed with Continue, so no save is created and autosave stays off. Saving is done from the pause menu: START,
+**Save Progress**, Yes. That shows "Checking memory card..." and then "Save successful.", and writes
+`mc0/BASLUS-21746COD501/` with the icon (79860 bytes), `icon.sys` (964) and the profiles `PRO_A_CP` / `PRO_B_CP` /
+`PRO_C_CP` (175660 each). A new run from boot on that card shows the autosave notice in place of "No save data". After
+START, the card is checked, the data loads ("Load successful.") and the main menu appears. Campaign then shows
+**Resume Game**, and New Game asks before it overwrites the progress. Resume Game loads the card again, asks for the
+difficulty and starts level 1 without the intro movie. Not checked yet: the autosave at checkpoints once a save exists.
+
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
   2043-pair one), so micro memory as a whole matches no image. A call's program is the image whose words match micro
