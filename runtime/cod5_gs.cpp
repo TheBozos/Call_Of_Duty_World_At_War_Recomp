@@ -512,6 +512,15 @@ namespace cod5::gs
                     // 1.0 turned the end of frame's alpha clear (FBP 0xe0, FBMSK 0x00ffffff, alpha 0) into "far" over the
                     // whole frame, and the horizon haze that reads it whitened every pixel (level 5).
                     m.frameAlpha = true;
+                    // Drawn into the Z buffer itself as a frame (FBP = ZBP: the horizon haze's alpha, the Z word's top
+                    // byte): its depth test is against the scene's Z, as the GS's is. The haze's band (z 16, GEQUAL) then
+                    // marks only the far pixels; tested against the image's own depth it marked every pixel of the top
+                    // 224 lines, and near things there were hazed down to a hard line across the middle (Ettelbruck).
+                    if (fbp == static_cast<uint32_t>(gs.zbuf[c] & 0x1ffu))
+                    {
+                        m.frameDepth = true;
+                        m.targetWidth = m.targetHeight = 0; // the frame's size, as a target sharing its depth must be
+                    }
                 }
                 else
                     gs.skip = true;

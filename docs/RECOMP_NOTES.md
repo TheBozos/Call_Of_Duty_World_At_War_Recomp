@@ -287,8 +287,8 @@ The rest of the campaign, each level reached with MissionSuccess and Cross on "C
 (`COD5_CHEATS=god`): Betio Airfield, Codename: Forager, Mount Tapochau, Ettelbruck, The Race to Bastogne (the tank),
 The Relief of Bastogne, Battle of Bure, The Rhine, Braunau am Inn, Typhoon of Steel and Shuri Castle each load (title
 card, memory card save, "You have unlocked the second Campaign!" after level 3) and play: cutscenes, HUD, objectives,
-checkpoints. After Shuri Castle the game saves and returns to the title screen. Not played through; Ettelbruck's snow
-and The Rhine's green tint look heavy and are not checked against PCSX2.
+checkpoints. After Shuri Castle the game saves and returns to the title screen. Not played through; The Rhine's green
+tint and the blocky orange sky over the race to Bastogne are not checked against PCSX2 yet.
 - **Mount Tapochau drawn nearly white**: the end of frame's horizon haze. Asura clears FBP 0xe0's alpha (the Z
   buffer's top byte: FBMSK 0x00ffffff, an opaque sprite with alpha 0), writes a gradient there over the horizon where
   the depth test passes, copies it into 0x180's alpha, and adds blurred copies of a grey fill weighted by it. The
@@ -296,6 +296,13 @@ and The Rhine's green tint look heavy and are not checked against PCSX2.
   pixel far and the grey covered the frame. Opaque draws into render targets now write their own alpha, as the GS
   does. Level 1's farm moves closer to PCSX2 (mean difference 10.8 -> 9.1 over the 34 pictures matched with
   `tools/pcsx2/compare.py`); the menus are unchanged.
+- **Ettelbruck hazed down to a line across the middle**: the same chain. The gradient band (z 16, ZTST GEQUAL) is
+  drawn into FBP 0xe0, the Z buffer itself as a frame, over the top 224 lines, so the GS tests it against the scene's
+  Z and only the far pixels (sky, distant houses) take its alpha. The port drew 0xe0 into a render target with a
+  depth buffer of its own, where every pixel passed: near soldiers in the top half were hazed and the haze stopped
+  dead at line 230, and the snow in play looked washed out. A draw into a target at the Z buffer's address now sets
+  `Material::frameDepth` (the target tests the main frame's depth; it takes the frame's size). Level 1's farm draws
+  as before (the A/B differs only where the grass sways); the haze in the snow levels now sits on the horizon.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
