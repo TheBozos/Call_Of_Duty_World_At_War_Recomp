@@ -578,3 +578,17 @@ Against PCSX2 (`docs/pcsx2_glow.png`: PCSX2, the port before, after), the farm i
 3. Recompile with bozo-recomp; unresolved jumps and code inside data are listed and handled.
 4. Runtime: answer each kernel and library call the game makes; first frame, then the title, menus, gameplay.
 5. Native drawing and sound, movies, save states, memory cards.
+
+## Linux build (2026-12-04, WSL Ubuntu 26.04, GCC 15)
+
+- `build/linux`, configured with the window on and SDL3 / ImGui from `build/bozo/_deps`' source trees (no download),
+  `TMPDIR` on D:, `-j 4` at low priority. No source change was needed for either runner: the engine's and the port's
+  Windows code is all behind `_WIN32` / `MINGW`.
+- **Checked against the Windows build**: with the same state and frames, the headless runs end with the whole 32 MB of
+  RAM byte-identical. Level 6 (the tank), 600 frames; Codename: Forager walked through the foliage with `walk3.txt`
+  (the VU1 clipper), 1,000 frames. The memory card folders are the same too.
+- **The window**: WSLg's X server has no DRI3, so Mesa drew on the CPU (llvmpipe), and level 6's sky came out with
+  black wedges. Mesa's Direct3D 12 driver (`GALLIUM_DRIVER=d3d12`, through `/dev/dxg`) draws on the GPU, and the
+  first frames after the state load then match Windows' (mean difference 1.1, under 1 % of pixels over 8). The Linux
+  window build sets that driver itself when `/dev/dxg` exists and `GALLIUM_DRIVER` is unset (only in WSL). Later
+  frames of a hidden window run differ from Windows' in time, not in drawing: a window run follows the host's clock.

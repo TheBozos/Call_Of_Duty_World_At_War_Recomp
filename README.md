@@ -4,10 +4,10 @@
 
 # Call_Of_Duty_World_At_War_Recomp
 
-**A native PC port of the PlayStation 2 *Call of Duty: World at War – Final Fronts* (Rebellion, 2008; NTSC-U, `SLUS-21746`), made by statically recompiling the game's PlayStation 2 code to C++. Windows first; Linux later.**<br>
+**A native PC port of the PlayStation 2 *Call of Duty: World at War – Final Fronts* (Rebellion, 2008; NTSC-U, `SLUS-21746`), made by statically recompiling the game's PlayStation 2 code to C++, for Windows and Linux.**<br>
 Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own toolchain: the game's EE code recompiled to C++, every library and kernel call it makes answered by native code. No PS2 hardware model at any level: no GS, VU, VIF/GIF, DMA, IOP or SPU2.
 
-![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20later)-1b8cff)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1b8cff)
 ![Compiler](https://img.shields.io/badge/compiler-GCC%20%7C%20Clang-1b8cff)
 ![Based on](https://img.shields.io/badge/based%20on-BozoEngine-17a35b)
 ![Status](https://img.shields.io/badge/status-campaign%20loads-e0a100)
@@ -45,7 +45,7 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Level 2 (Betio) | 🟡 loads after level 1 ("Continue to next level", the title card) and plays: the landing craft under fire with the M1 Garand, the HUD and compass, explosions and smoke; not compared with PCSX2 yet |
 | Levels 3 - 13 (Betio Airfield to Shuri Castle) | 🟡 each loads, with its title card and memory card save, and plays (cutscenes, HUD, the tank level), reached in turn with the mission skip: the whole campaign runs to the title screen again. Not played through; Codename: Forager's foliage at full speed (a VU1 clipper no longer splitting every triangle), the horizon haze tested against the scene's depth (Ettelbruck no longer washed out) and The Rhine's colour grade drawn (a desaturation, no longer a dark green); not compared with PCSX2 yet |
 | Test cheats (`COD5_CHEATS=god,friends,ammo`, `COD5_CONSOLE=<frame>:MissionSuccess`) | 🟡 the game's own developer console toggles and commands: infinite ammo, god mode (a frag grenade at the player's feet: killed without it, alive with it) and the mission skip checked |
-| Linux build | ⏳ |
+| Linux build (checked in WSL: headless runs end with the same RAM as Windows, byte for byte) | ✅ |
 
 ## Screenshots
 
@@ -86,6 +86,18 @@ scripts/extract_iso.sh "/path/to/your/disc.iso"   # the disc's files into game/ 
 scripts/build_runtime.sh                           # fetches the pinned BozoEngine release, builds cod5-headless and codwaw
 scripts/run.sh --frames 600                        # the headless runner (no window, no audio device)
 ```
+
+### Linux
+
+Checked on Ubuntu 26.04 (GCC 15, in WSL). The packages, then the same commands as above:
+
+```bash
+sudo apt install cmake ninja-build pkg-config g++ python3 libarchive-tools libavcodec-dev libavutil-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libgl-dev libdrm-dev libgbm-dev libdecor-0-dev libpulse-dev libasound2-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev
+```
+
+The X11, Wayland, OpenGL and audio headers are SDL3's, built from source with the window. `cod5-headless` needs none of
+them. With the same save state and frames, the Linux and Windows builds end with the same game RAM, byte for byte. In
+WSL the game draws on the GPU through Mesa's Direct3D 12 driver, which it picks itself there.
 
 See [docs/RECOMP_NOTES.md](docs/RECOMP_NOTES.md) for how the port is made and what each stage found.
 

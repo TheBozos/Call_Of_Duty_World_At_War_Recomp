@@ -2,6 +2,9 @@
 // The headless runner prints what is not native yet: the end reason, unknown device accesses by site, library calls by
 // name (COD5_CALL_STATS=1). Each stop is the next thing to name or answer.
 #include "bozo/app/frame_pacer.h"
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 #include "bozo/audio/wav.h"
 #include "bozo/ee/dispatcher.h"
 #include "bozo/host/free_host.h"
@@ -337,6 +340,12 @@ namespace
 
 int main(int argc, char **argv)
 {
+#if defined(COD5_WITH_WINDOW) && defined(__linux__)
+    // WSL: its X server has no DRI3, so Mesa draws on the CPU (llvmpipe) unless told to use the GPU through Direct3D 12
+    // (/dev/dxg). llvmpipe also left black wedges in level 6's sky. A GALLIUM_DRIVER of the player's own is kept.
+    if (access("/dev/dxg", F_OK) == 0)
+        setenv("GALLIUM_DRIVER", "d3d12", 0);
+#endif
     cod5::installCrashTrace();
     bozo::host::FreeOptions options;
     options.framePeriodCycles = 294912000 / 60;
