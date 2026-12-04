@@ -45,6 +45,8 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Level 2 (Betio) | 🟡 loads after level 1 ("Continue to next level", the title card) and plays: the landing craft under fire with the M1 Garand, the HUD and compass, explosions and smoke; not compared with PCSX2 yet |
 | Levels 3 - 13 (Betio Airfield to Shuri Castle) | 🟡 each loads, with its title card and memory card save, and plays (cutscenes, HUD, the tank level), reached in turn with the mission skip: the whole campaign runs to the title screen again. Not played through; Codename: Forager's foliage at full speed (a VU1 clipper no longer splitting every triangle), the horizon haze tested against the scene's depth (Ettelbruck no longer washed out) and The Rhine's colour grade drawn (a desaturation, no longer a dark green); not compared with PCSX2 yet |
 | Test cheats (`COD5_CHEATS=god,friends,ammo`, `COD5_CONSOLE=<frame>:MissionSuccess`) | 🟡 the game's own developer console toggles and commands: infinite ammo, god mode (a frag grenade at the player's feet: killed without it, alive with it) and the mission skip checked |
+| In-game options, in the game's own menus and style (no overlay): Cheats and Quit Game in the main menu's OPTIONS and the pause menu, the window's video settings on the Video Options page (resolution, windowed / fullscreen / borderless, render scale, anti-aliasing, texture filtering, texture upscale, frame rate) | ✅ checked by pad script in hidden windows: each page drawn, the toggles, Complete Mission and Quit Game |
+| Widescreen (the game's own Display Mode: 16:9 with more of the scene at the sides) | 🟡 levels: the game's own wide 3D and narrowed HUD; the front end, which the game leaves at 4:3, narrowed by the port to keep its shapes; movies at 4:3 in the middle. Not checked by hand in a visible window yet |
 | Linux build (checked in WSL: headless runs end with the same RAM as Windows, byte for byte) | ✅ |
 
 ## Screenshots
@@ -74,6 +76,14 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 | Level 5, Mount Tapochau | Level 7, the race to Bastogne in a Sherman |
 |---|---|
 | <img src="docs/screenshots/level5_tapochau.png" width="420"> | <img src="docs/screenshots/level7_bastogne_tank.png" width="420"> |
+
+| In-game options: the port's rows under the game's | Video Options: the window's settings |
+|---|---|
+| <img src="docs/screenshots/options_port_rows.png" width="420"> | <img src="docs/screenshots/video_options.png" width="420"> |
+
+| Pause menu: Cheats | Widescreen: the front end at its own shape in a 16:9 picture |
+|---|---|
+| <img src="docs/screenshots/pause_cheats.png" width="420"> | <img src="docs/screenshots/options_widescreen.png" width="420"> |
 
 ## Building
 

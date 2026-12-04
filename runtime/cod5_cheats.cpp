@@ -20,6 +20,8 @@
 // [[0x5980c0] + 0x70] + 0x14.
 #include "cod5_cheats.h"
 #include "cod5_functions.h"
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -174,8 +176,40 @@ namespace cod5::cheats
         }
     }
 
+    namespace
+    {
+        std::atomic<bool> g_toggles[kToggles];
+        std::atomic<bool> g_clear[kToggles];
+        std::atomic<bool> g_complete{false};
+    }
+
+    bool toggle(int which) { return which >= 0 && which < kToggles && g_toggles[which].load(); }
+
+    void setToggle(int which, bool on)
+    {
+        if (which < 0 || which >= kToggles)
+            return;
+        g_toggles[which] = on;
+        if (!on)
+            g_clear[which] = true;
+        std::printf("[cod5:cheats] %s %s (menu)\n", kCheats[which].name, on ? "on" : "off");
+    }
+
+    void completeMission() { g_complete = true; }
+
     void endFrame(uint8_t *ram, R5900Context *ctx, Runtime *rt)
     {
+        if (g_complete.exchange(false))
+            for (const Command &c : kCommands)
+                if (std::strcmp(c.name, "MissionSuccess") == 0)
+                {
+                    R5900Context copy = *ctx;
+                    copy.r[4].ud[0] = 0;
+                    copy.r[31].ud[0] = ctx->pc;
+                    c.run(ram, &copy, rt);
+                    std::printf("[cod5:console] frame %llu MissionSuccess (menu) -> %u\n", (unsigned long long)(g_frame + 1),
+                                copy.r[2].uw[0]);
+                }
         static const std::vector<Queued> list = queued();
         for (const Queued &q : list)
             if (q.frame == g_frame + 1)
@@ -195,6 +229,14 @@ namespace cod5::cheats
         static const std::vector<uint32_t> on = cheats();
         for (const uint32_t a : on)
             ram[a] = 1;
+        for (int k = 0; k < kToggles; ++k)
+        {
+            const uint32_t a = kProfileOptions + kCheats[k].offset;
+            if (g_toggles[k].load())
+                ram[a] = 1;
+            else if (g_clear[k].exchange(false) && std::find(on.begin(), on.end(), a) == on.end())
+                ram[a] = 0;
+        }
         static const std::vector<Poke> list = pokes();
         for (const Poke &p : list)
             if (p.frame == frame)

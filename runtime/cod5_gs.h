@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace cod5::tex
 {
@@ -30,6 +31,20 @@ namespace cod5::tex
 
 namespace cod5::gs
 {
+    // A draw of the frame being built, as the GS stage made it (published at the frame's end).
+    struct Draw
+    {
+        float clip[4];
+        bozo::render::Material material;
+        std::vector<bozo::render::Vertex> vertices;
+        std::shared_ptr<const bozo::render::Texture> texture;
+        uint64_t frame = 0; // FRAME_n it drew into
+        uint64_t test = 0, zbuf = 0; // TEST_n, ZBUF_n (for the draw dump)
+        uint32_t source = 0xffffffffu; // the VU1 program and entry that kicked it (0xffffffff: a DMA chain)
+        uint64_t call = 0; // the VU1 call's number (COD5_VU1_TRACE_CALL)
+        uint64_t tex1 = 0; // TEX1_n (for the draw dump)
+    };
+
     // The VIF1 and GIF transfers the game starts read natively (Libraries::dmaStarted), the frame published at sceGsSyncV.
     void install(bozo::port::Registry &registry, bozo::libs::Libraries &libraries, uint8_t *ram, Runtime *rt);
     // A movie picture shown as the whole frame (runtime/cod5_movie.cpp), in place of the game's frame being built.

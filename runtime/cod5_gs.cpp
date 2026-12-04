@@ -11,6 +11,7 @@
 // yet: counted (COD5_GS_TRACE=1).
 #include "cod5_cheats.h"
 #include "cod5_gs.h"
+#include "cod5_menu.h"
 #ifdef COD5_WITH_WINDOW
 #include "bozo/app/profiler.h"
 #endif
@@ -107,18 +108,7 @@ namespace cod5::gs
             uint64_t triangles = 0, batches = 0, missingTextures = 0, uploads = 0, vu1Calls = 0, sends = 0;
         } g_gs;
 
-        struct PendingDraw
-        {
-            float clip[4];
-            Material material;
-            std::vector<Vertex> vertices;
-            std::shared_ptr<const bozo::render::Texture> texture;
-            uint64_t frame = 0; // FRAME_n it drew into
-            uint64_t test = 0, zbuf = 0; // TEST_n, ZBUF_n (for the draw dump)
-            uint32_t source = 0xffffffffu; // the VU1 program and entry that kicked it (0xffffffff: a DMA chain)
-            uint64_t call = 0; // the VU1 call's number (COD5_VU1_TRACE_CALL)
-            uint64_t tex1 = 0; // TEX1_n (for the draw dump)
-        };
+        using PendingDraw = cod5::gs::Draw;
         std::vector<PendingDraw> g_pending;
         bool g_fromVu1 = false;
         uint32_t g_kickSource = 0xffffffffu; // the VU1 program and entry of the packet being drawn (vu1Packet)
@@ -1464,6 +1454,7 @@ namespace cod5::gs
         void closeFrame()
         {
             flush();
+            cod5::menu::filterFrame(g_pending); // the port's rows in the game's menus (cod5_menu.cpp)
             // COD5_DRAW_HASH=1: a running hash of what is drawn (each draw's vertices, TEX0, FRAME and texels), printed
             // every 100 frames: a change that should draw the same (the GS thread, a faster path) is checked with it.
             static const bool drawHash = std::getenv("COD5_DRAW_HASH") != nullptr;
@@ -1831,7 +1822,9 @@ namespace cod5::gs
         m.depthWrite = false;
         m.clampU = m.clampV = true;
         static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        const float x0 = s.originX, y0 = s.originY, x1 = x0 + s.width, y1 = y0 + s.height;
+        // (in widescreen the 4:3 movie in the middle of the 16:9 picture, black at the sides)
+        const float w = s.width * cod5::menu::pictureWidth();
+        const float x0 = s.originX + (s.width - w) * 0.5f, y0 = s.originY, x1 = x0 + w, y1 = y0 + s.height;
         Vertex q[6];
         const float xy[6][4] = {{x0, y0, 0, 0}, {x1, y0, 1, 0}, {x0, y1, 0, 1}, {x1, y0, 1, 0}, {x1, y1, 1, 1}, {x0, y1, 0, 1}};
         for (int k = 0; k < 6; ++k)

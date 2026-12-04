@@ -12,6 +12,7 @@
 #include "cod5_cheats.h"
 #include "cod5_crash.h"
 #include "cod5_gs.h"
+#include "cod5_menu.h"
 #include "cod5_functions.h"
 #include "cod5_vu1.h"
 #include "cod5_port.h"
@@ -457,6 +458,7 @@ int main(int argc, char **argv)
         }
 #endif
         cod5::cheats::apply(d.runtime().memory.ram(), f);
+        cod5::menu::frame(d.runtime().memory.ram(), window);
         // COD5_WATCH=<addr>[,<addr>...]: a 32-bit word of the game's RAM each, logged when it changes (at frame ends).
         static const std::vector<uint32_t> watch = []
         {
@@ -497,6 +499,17 @@ int main(int argc, char **argv)
     if (window && options.padScript.empty())
         host.libraries().pad.input = &devices;
 #endif
+    // The port's options in the game's menus (cod5_menu.cpp): the fonts read from the disc, the pad wrapped, the video
+    // settings' rows in a shown window, and Quit Game.
+    {
+        cod5::menu::Host menuHost;
+        menuHost.quit = [&] { host.requestStop(); };
+#ifdef COD5_WITH_WINDOW
+        menuHost.video = window;
+#endif
+        cod5::menu::install(&d.runtime(), std::move(menuHost));
+        cod5::menu::installPad(host.libraries().pad);
+    }
     host.onAudio = [&](uint64_t, const int16_t *pcm, size_t count)
     {
         if (recording.isOpen())

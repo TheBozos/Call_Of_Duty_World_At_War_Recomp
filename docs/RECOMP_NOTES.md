@@ -592,3 +592,35 @@ Against PCSX2 (`docs/pcsx2_glow.png`: PCSX2, the port before, after), the farm i
   first frames after the state load then match Windows' (mean difference 1.1, under 1 % of pixels over 8). The Linux
   window build sets that driver itself when `/dev/dxg` exists and `GALLIUM_DRIVER` is unset (only in WSL). Later
   frames of a hidden window run differ from Windows' in time, not in drawing: a window run follows the host's clock.
+
+## In-game options (2026-12-04)
+
+The port's options are in the game's own menus, drawn as the game draws its rows (`runtime/cod5_menu.cpp`): Cheats and
+Quit Game under the main menu's OPTIONS (after Credits) and the pause menu (Cheats under Options, after Video Options;
+Quit Game after Quit To Menu), and the window's video settings under Video Options' Display Mode.
+
+- **No widgets added.** Asura's pages are data (GUIMENU/*.GUI), so the port reads the page from what the game draws.
+  Each character is a quad of a 512 x 512 font texture; FONTS/NTSC_FON.ASR's FONT chunks give each glyph's u, v and
+  width (Verdana_20 for rows, Times New Roman_20_Bold for titles), read from the disc at start. A quad's texture place
+  and width give its character back. The title (Times, the largest at the top) names the page; the rows are the
+  Verdana lines under it (the objectives' green ones left out); the highlight bar (an untextured strip 25 high) marks the
+  game's selected row. On Video Options a value sits 2 above its label ("Normal" at 138, "Display Mode" at 140): lines
+  within 4 of each other are one row, the leftmost its label.
+- **Draws are read per quad.** The GS stage joins draws of one state, so a doubled letter ("ss") is one 24-vertex draw;
+  the shadow is the black quad at +1.5, +1.5 (alpha 0x4d or 0x50). The titles' v is a texel or so below the table's,
+  so a glyph is matched within 1 texel across and 1.5 down.
+- **The port's rows** are copies of the game's draws: a row's glyph draw (shadow and face), its bullet and its bar
+  moved down by the row pitch, the pulse of the selected row, the values centred on the game's value column. The main
+  menu's dark panel (100 - 300) is stretched down to hold them.
+- **Input**: the pad is wrapped. Down on the game's last row goes to the port's first; the game then reads an idle pad
+  until Up from the first row, or Triangle, gives it back. One frame in OPTIONS draws no text at all: the port's page
+  holds for 6 frames before the game gets the pad back.
+- **Widescreen**: the game's own Display Mode (the profile byte 0x52e994). In levels Asura draws the 3D wider and the HUD
+  and pause menu narrower for a 16:9 screen; the front end it leaves at 4:3 (stretched in a 16:9 picture). With no
+  level's view (the word at 0x5980c0 is 0) the port narrows each front-end draw to 3/4 about the middle, except those
+  that span the whole frame (backgrounds, bands, highlight bars, the dark panel), and draws the movies at 4:3 in the
+  middle. The window's widescreen setting and the game's byte follow each other.
+- Checked by pad script in hidden windows: OPTIONS -> Cheats -> god mode and friendlies on -> back -> Quit Game -> Yes
+  ends the run; the pause menu's Cheats -> Complete Mission (MissionSuccess, then the end-of-mission save); Video Options'
+  rows applied at once. `COD5_MENU_TRACE=1` prints each frame's page as read; `COD5_TEST_WIDE=1` forces the Display Mode
+  for captures.
