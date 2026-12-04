@@ -25,7 +25,7 @@ ALL_ENTRIES = True  # (Asura's MSCAL targets are computed at run time)
 # after an E bit, entries.txt) and jumping through vi only to subroutine returns, so a pair is no longer a place any
 # jump may land and the compiler keeps the cycle count, the pipes and Q in registers across pairs. Any other start or
 # computed jump goes on in the full translation (io.slow says where).
-FAST = {"vu1_473f3c", "vu1_47addc", "vu1_47123c", "vu1_46e2ec"}
+FAST = {"vu1_473f3c", "vu1_47addc", "vu1_47123c", "vu1_46e2ec", "vu1_47e08c"}
 
 # The EFU: sub-op -> (name, latency in cycles, C++ expression of P's new bits from the source register).
 EFU = {

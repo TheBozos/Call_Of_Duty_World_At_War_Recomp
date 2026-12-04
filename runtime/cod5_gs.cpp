@@ -11,6 +11,9 @@
 // yet: counted (COD5_GS_TRACE=1).
 #include "cod5_cheats.h"
 #include "cod5_gs.h"
+#ifdef COD5_WITH_WINDOW
+#include "bozo/app/profiler.h"
+#endif
 #include "cod5_port.h"
 #include "cod5_vu1.h"
 #include "cod5_functions.h"
@@ -1008,7 +1011,12 @@ namespace cod5::gs
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
                     if (!m_thread.joinable())
-                        m_thread = std::thread([this] { run(); });
+                        m_thread = std::thread([this] {
+#ifdef COD5_WITH_WINDOW
+                            bozo::app::profiler::registerThread("gs stage"); // (PS2X_PROFILE samples it too)
+#endif
+                            run();
+                        });
                     m_jobs.push_back(std::move(job));
                 }
                 m_wake.notify_one();

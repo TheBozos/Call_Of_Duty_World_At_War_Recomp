@@ -239,7 +239,7 @@ namespace cod5::vu1
             // COD5_VU1_TRACE=1: each call's program, entry, cycles and end (the first 200, and every slow one).
             static int traced = 0;
             if (trace() && (traced++ < 200 || io.cycles > 200000u))
-                std::printf("[cod5:vu1] %s from 0x%x: %llu cycles, next 0x%x top %x itop %x%s\n", p->name, from,
+                std::printf("[cod5:vu1] call %llu: %s from 0x%x: %llu cycles, next 0x%x top %x itop %x%s\n", (unsigned long long)g_callNumber, p->name, from,
                             (unsigned long long)io.cycles, g_vu.pc, io.top, io.itop, io.fault != ~0u ? " (stopped)" : "");
             if (io.fault != ~0u && g_reported.insert(0x1000000000000000ull | (uint64_t(io.fault) << 8) | (from & 0xff)).second)
                 std::fprintf(stderr, "[cod5:vu1] %s from 0x%x: no translation at 0x%x\n", p->name, from, io.fault);
