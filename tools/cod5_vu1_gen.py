@@ -496,7 +496,19 @@ def emit_program(name, mem, labels, lines, full=None):
                 expr = "cycle"
                 for r in sorted(reads):
                     expr = f"std::max({expr}, ready[{r}])"
+                # A stall skips cycles no pair writes: the flag pipes' slots of those cycles take the flags as they
+                # stand (a reader 4 cycles after a stall must see them, not the slot's value from 4 cycles earlier).
+                # Codename: Forager's clipper (0x47e08c, FCGET at 0x1c18 after a stall on ACC at 0x1c08) read its
+                # second CLIP's judgment missing and split every re-queued triangle again, without end.
+                fills = [k for k, used in (("mac", uses_mac), ("clip", uses_clip), ("status", uses_status))
+                         if used and pc in pipes[k]]
+                if fills:
+                    lines.append("        const uint32_t stallFrom = cycle;")
                 lines.append(f"        cycle = {expr};")
+                if fills:
+                    src = {"mac": "ctx->vu0_mac", "clip": "ctx->vu0_clip_flags", "status": "ctx->vu0_status"}
+                    body = " ".join(f"{k}Pipe[s & 3] = {src[k]};" for k in fills)
+                    lines.append(f"        for (uint32_t s = stallFrom; s < cycle && s < stallFrom + 4u; ++s) {{ {body} }}")
         if p.waitq:
             lines.append("        if (qWaiting) { q = qPending; qWaiting = false; }")
         elif p.reads_q or p.q_issue:

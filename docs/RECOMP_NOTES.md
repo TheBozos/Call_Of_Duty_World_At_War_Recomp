@@ -318,18 +318,21 @@ MMAG and MMIN nearest, K -4.9, a 256 x 256 texture stretched about six times.
   frame was darkened 45% with its green kept. Drawn now as one full-frame palette lookup (the renderer's
   `ImageProcessing::paletteSource`, weights 43, 42, 43, as the glow's) at the first page, the others left out. Only
   The Rhine changes among levels 7 to 13; level 1's farm is identical.
-- **Open: Codename: Forager slows to a crawl in the foliage** (about 30 of 60 vblanks a second at its start, 4 to 6
-  in the grass and bushes: `PS2X_PROFILE` now samples the GS stage's thread too). 80 to 90% of that thread is VU1
-  image 0x47e08c entered at 0x128, the triangle loop of what looks like the ground / foliage pass, and its calls run
-  into the 4 000 000-cycle guard (`COD5_VU1_TRACE=1` now prints each call's number for `COD5_VU1_TRACE_CALL`). The
-  loop (0x2b8 .. 0x1270, `vi5` triangles, `vi7` down 12 quadwords each) sends a triangle to the clipper (0x1a50)
-  while the z of its record's second quadword is below I = 10.0 (SUBi.z, FSAND 2): that z is the clip plane reached,
-  and the clipper writes its triangles back above `vi7` (+24, `vi5` + 2) with it one higher. Every triangle is split
-  at every plane: 1, 1, 1, 2, 6, 16, 45, 115, 298, 780 triangles at planes 0 to 9 in the call traced, where a triangle
-  inside a plane should pass through whole. Not the arithmetic (the image translated all exact explodes the same), so
-  most likely the per-vertex clip flags it tests (the CLIP / FCGET pipeline, or what it stores for a new vertex).
-  To be compared with PCSX2's VU1 on the same call. The image is on the tight translation now (`FAST`): the same
-  pictures, the loop's cost a little lower.
+- **Codename: Forager slowed to a crawl in the foliage** (about 30 of 60 vblanks a second at its start, 4 to 6 in
+  the grass and bushes: `PS2X_PROFILE` samples the GS stage's thread too). 80 to 90% of that thread was VU1 image
+  0x47e08c entered at 0x128, the triangle loop of the ground / foliage pass, and its calls ran into the
+  4 000 000-cycle guard (`COD5_VU1_TRACE=1` prints each call's number for `COD5_VU1_TRACE_CALL`). The loop (0x2b8 ..
+  0x1270, `vi5` triangles, `vi7` down 12 quadwords each) sends a triangle to the clipper (0x1a50) while the z of its
+  record's second quadword is below I = 10.0 (SUBi.z, FSAND 2): that z is the clip plane reached, and the clipper
+  writes its triangles back above `vi7` (+24, `vi5` + 2) with it one higher. Every triangle was split at every plane:
+  1, 1, 1, 2, 6, 16, 45, 115, 298, 780 triangles at planes 0 to 9 in the call traced. The clipper judges each new
+  vertex twice (CLIP at 0x1ba8 and 0x1bf8) and stores both judgments with FCGET at 0x1c18, four pairs after the
+  second CLIP; but the MADD at 0x1c08 stalls on ACC, and the translation's flag pipes (a slot per cycle, read 4 cycles
+  later) were written only at the cycles a pair issued. The stalled cycles kept their slots' values from 4 cycles
+  earlier, FCGET read the flags without the second judgment, and the new vertex looked outside a plane it was inside.
+  `tools/cod5_vu1_gen.py` now fills a stall's skipped slots with the flags as they stand (MAC, status and clip, in
+  the pairs whose pipes are kept). Forager holds 30 frames a second through the foliage, and its pictures are the
+  same.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
