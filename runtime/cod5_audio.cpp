@@ -3,6 +3,8 @@
 // IRX host. The game reaches them through SIF RPC as on the console's IOP; no IOP is modelled. From Amplitude_Recomp's
 // runtime/amp_audio.cpp.
 #include "cod5_movie.h"
+#include "cod5_gs.h"
+#include "cod5_vu1.h"
 #include "cod5_audio_modules.h"
 #include "cod5_port.h"
 #include "bozo/audio/mixer.h"
@@ -192,7 +194,23 @@ namespace cod5
 
     void installState(bozo::state::Sections &sections)
     {
-        sections.add({"cod5", [](bozo::state::Archive &a) { sound->serialize(a); },
+        // The sound, then the drawing's state: the GS registers (its stages drained first), GS memory and the CLUT
+        // buffer, VU1. States from before the drawing's parts (the sound alone) still load: the drawing starts empty.
+        sections.add({"cod5",
+                      [](bozo::state::Archive &a) {
+                          sound->serialize(a);
+                          if (a.loading() && a.sectionLeft() == 0)
+                              return;
+                          a.begin("gs");
+                          cod5::gs::state(a);
+                          a.end();
+                          a.begin("tex");
+                          cod5::tex::state(a);
+                          a.end();
+                          a.begin("vu1");
+                          cod5::vu1::state(a);
+                          a.end();
+                      },
                       [] {
                           if (cod5::movie::playing()) // its loop is native code inside Play: nothing to resume it from
                               return std::string("a movie is playing");

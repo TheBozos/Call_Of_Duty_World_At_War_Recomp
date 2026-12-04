@@ -36,4 +36,6 @@ namespace cod5::gs
     void showPicture(std::shared_ptr<const bozo::render::Texture> picture);
     // The drawing threads' work finished and the threads ended (at the run's end, before the statics go).
     void shutdown();
+    // The GS registers, for a save state (both stages' work done first); a load drops the frame being built.
+    void state(bozo::state::Archive &a);
 } // namespace cod5::gs

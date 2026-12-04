@@ -202,6 +202,20 @@ Route: `tests/route_main_menu.pad` to Campaign, then Cross on New Game and the s
 `FMV/NTSC/l1.pss` is asked for at ~8160 (skipped) and the level loads (L1_GCAN). Save states are the quickest way in
 (`--save-state ... --save-state-at N`, `--load-state`); they are kept outside the repository.
 
+Save states and the drawing: until 2026-12-04 a state held the sound alone (the port's section); the GS memory, the
+CLUT buffer and the GS / VU1 registers were not saved (`cod5::tex::state` and `cod5::vu1::state` existed, unregistered),
+so a load drew with whatever the new run had uploaded since. They now follow the sound inside the `cod5` section: the GS
+registers (both drawing stages drained first; a load drops the frame being built), GS memory with its CLUT buffer,
+CBP0 / CBP1, TEXCLUT and TEXA, and VU1. A state from before (the sound alone) still loads: the drawing starts empty, as
+it did. A state grew from 37.8 to 42.0 MB. Checked: saved at frame 10900 of level 1, loaded, frame 11000 is the straight
+run's (the HUD, the tutorial text, the 3D), and `level1.state` (the old layout) loads.
+
+Level 1 played by pad script from `level1.state` (each step a short run saving a state for the next): forward from the
+first view to the target range (the compass's star on its centre there), Square at the table picks up the M1 Garand
+("Objective Complete", the ammo counter, the next objective: shoot the scarecrows' helmets), L1 aims down the sights,
+R1 fires (8 rounds down to 4). The compass leaves the HUD once the tutorial's texts are done, as in PCSX2. The right
+stick turns fast: 6 frames held turn ~90 degrees.
+
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
   2043-pair one), so micro memory as a whole matches no image. A call's program is the image whose words match micro

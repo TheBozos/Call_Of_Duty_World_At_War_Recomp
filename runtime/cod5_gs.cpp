@@ -1601,6 +1601,43 @@ namespace cod5::gs
         g_gsStage.stop();
     }
 
+    void state(bozo::state::Archive &a)
+    {
+        syncStages(); // (the frame's DMA chains drawn: the registers as the game left them)
+        Gs &gs = g_gs;
+        using bozo::state::pod;
+        pod(a, gs.prim);
+        pod(a, gs.tex0);
+        pod(a, gs.tex1);
+        pod(a, gs.clamp);
+        pod(a, gs.alpha);
+        pod(a, gs.test);
+        pod(a, gs.zbuf);
+        pod(a, gs.frame);
+        pod(a, gs.xyoffset);
+        pod(a, gs.scissor);
+        bozo::state::fields(a, gs.fogcol, gs.texa, gs.prmodecont, gs.prmode, gs.bitbltbuf, gs.trxpos, gs.trxreg, gs.rgba,
+                            gs.s, gs.t, gs.q, gs.uv, gs.fog, g_glowBase);
+        if (a.loading())
+        {
+            // The frame being built and the frames waiting to be drawn were the old run's: dropped.
+            {
+                std::lock_guard<std::mutex> lock(g_readyMutex);
+                g_ready.clear();
+                g_closed = g_posted;
+            }
+            g_pending.clear();
+            g_held.clear();
+            g_heldBuffer = ~0u;
+            gs.batch.clear();
+            gs.batchOpen = false;
+            gs.queued = 0;
+            gs.image.clear();
+            gs.imaging = false;
+            gs.imageLeft = 0;
+        }
+    }
+
     void showPicture(std::shared_ptr<const bozo::render::Texture> picture)
     {
         syncStages();

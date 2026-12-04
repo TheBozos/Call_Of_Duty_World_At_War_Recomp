@@ -967,13 +967,17 @@ namespace cod5::tex
     {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         bozo::state::fields(a, g_packets, g_mem, g_pageGeneration, g_generation);
+        // The CLUT buffer (where each entry was loaded from: GS memory, kept above), its CBP0 / CBP1, TEXCLUT, TEXA:
+        // a texture with CLD 0 reads the buffer as an earlier draw left it.
+        bozo::state::pod(a, g_clut);
+        bozo::state::fields(a, g_cbp0, g_cbp1, g_texclut, g_texa);
         if (a.loading())
         {
             g_cache.clear(); // decoded from the store it had
             g_uploaded.clear();
             g_byContent.clear();
-            for (ClutSlot &slot : g_clut)
-                slot = ClutSlot{}; // (the next loads fill it again)
+            ++g_changes; // (the recent textures' quick check: none is good now)
+            ++g_clutVersion;
         }
     }
 

@@ -39,9 +39,9 @@ Built on [BozoEngine](https://github.com/TheBozos/BozoEngine), The Bozos' own to
 | Memory card saves | ⏳ untested (the game reads an empty card and says so) |
 | Level 1 loads and runs, HUD and tutorial text | ✅ (about full speed on the farm on the test machine, in a window: VU1 and the GS drawing on threads of their own) |
 | 3D in levels | 🟡 level 1 draws whole: buildings, soldiers, foliage, grass, sky and shadows, with the end-of-frame distance blur and glow |
-| Gameplay | ⏳ |
-| Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable, held back by the frame rate |
-| Save states | ⏳ untested |
+| Gameplay | 🟡 level 1's first objectives played by pad script: walk to the target range, pick up the rifle (objective complete, checkpoint), aim down the sights and shoot |
+| Keyboard and mouse controls (native PC input; the disc's USB keyboard driver is never used) | 🟡 a shooter's layout by default, direct mouse aim (not in menus or cutscenes), the hints name the keys ("Press Spc to jump"); first hand test: playable; the game runs at the console's 30 frames/s |
+| Save states | 🟡 save and load in level 1 (`--save-state-at`, `--load-state`), the GS memory, CLUT buffer, GS registers and VU1 included; older states still load |
 | Linux build | ⏳ |
 
 ## Screenshots
@@ -56,17 +56,13 @@ Native frames captured offscreen from the running port (512 x 448 game frame, sc
 |---|---|
 | <img src="docs/screenshots/main_menu.png" width="420"> | <img src="docs/screenshots/campaign.png" width="420"> |
 
-| Level 1, work in progress (night sky box, a boat's planks, the HUD; colours and lighting not right yet) |
-|---|
-| <img src="docs/screenshots/level1_wip.png" width="420"> |
-
-| Level 1, opening cutscene | Level 1, in game |
+| Level 1 intro movie | Level 1, opening cutscene |
 |---|---|
-| <img src="docs/screenshots/level1_cutscene.png" width="420"> | <img src="docs/screenshots/level1_textures.png" width="420"> |
+| <img src="docs/screenshots/level1_intro_movie.png" width="420"> | <img src="docs/screenshots/level1_cutscene.png" width="420"> |
 
-| Level 1 intro movie | Level 1, the farm |
+| Level 1, the farm (distance blur and glow) | Level 1, the M1 Garand picked up at the target range |
 |---|---|
-| <img src="docs/screenshots/level1_intro_movie.png" width="420"> | <img src="docs/screenshots/level1_farm.png" width="420"> |
+| <img src="docs/screenshots/level1_farm.png" width="420"> | <img src="docs/screenshots/level1_rifle.png" width="420"> |
 
 ## Building
 
