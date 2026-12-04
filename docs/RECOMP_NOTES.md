@@ -279,8 +279,23 @@ skipped):
   run with "Mission Failed: You were killed by a Grenade". With `COD5_CHEATS=god` the same grenade gives the red
   damage screen and "Find cover before taking more damage", and the player lives. (L2 is the smoke grenade, Circle
   crouches.)
-- Open: the way out of the landing craft. Pushing forward with jumps lifts the view over its wall (the beach, the
-  barbed wire, soldiers running) but the player falls back each time.
+- The way out of the landing craft: turned about 135 degrees from the start, pushing forward with jumps takes the
+  player over its side onto the reef; turned back toward the objective, onto the beach ("Checkpoint reached!") and up
+  to the barbed wire under fire.
+
+The rest of the campaign, each level reached with MissionSuccess and Cross on "Continue to next level"
+(`COD5_CHEATS=god`): Betio Airfield, Codename: Forager, Mount Tapochau, Ettelbruck, The Race to Bastogne (the tank),
+The Relief of Bastogne, Battle of Bure, The Rhine, Braunau am Inn, Typhoon of Steel and Shuri Castle each load (title
+card, memory card save, "You have unlocked the second Campaign!" after level 3) and play: cutscenes, HUD, objectives,
+checkpoints. After Shuri Castle the game saves and returns to the title screen. Not played through; Ettelbruck's snow
+and The Rhine's green tint look heavy and are not checked against PCSX2.
+- **Mount Tapochau drawn nearly white**: the end of frame's horizon haze. Asura clears FBP 0xe0's alpha (the Z
+  buffer's top byte: FBMSK 0x00ffffff, an opaque sprite with alpha 0), writes a gradient there over the horizon where
+  the depth test passes, copies it into 0x180's alpha, and adds blurred copies of a grey fill weighted by it. The
+  renderer gives an opaque draw alpha 1.0 unless `Material::frameAlpha` asks for the draw's own, so the clear made every
+  pixel far and the grey covered the frame. Opaque draws into render targets now write their own alpha, as the GS
+  does. Level 1's farm moves closer to PCSX2 (mean difference 10.8 -> 9.1 over the 34 pictures matched with
+  `tools/pcsx2/compare.py`); the menus are unchanged.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
