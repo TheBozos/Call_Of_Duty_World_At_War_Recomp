@@ -88,6 +88,11 @@ def distance(a, b):
     return ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
 
 
+def pcsx2_pids():
+    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq pcsx2-qt.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout
+    return {int(line.split('","')[1]) for line in out.splitlines() if line.startswith('"pcsx2-qt.exe"')}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('outdir')
@@ -101,6 +106,9 @@ def main():
     ap.add_argument('--tap-after', type=float, default=10, help='seconds from launch before the first tap')
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
+    # Every PCSX2 gets the virtual pad's presses: none may run beside this one (checked again at each capture).
+    if pcsx2_pids():
+        sys.exit('another PCSX2 is running: every PCSX2 gets the virtual pad presses, and its own pad reaches this one')
     presses = []
     pad = None
     if a.script or a.tap:
@@ -138,6 +146,11 @@ def main():
                     tap_up, next_tap = now + 0.1, now + a.tap_every
             if now >= next_capture:
                 next_capture += a.every
+                if pcsx2_pids() - {proc.pid}:
+                    if pad is not None:
+                        pad.set(())
+                    print('another PCSX2 started: stopped (the presses would reach both)', flush=True)
+                    break
                 h = h or window_of(proc.pid)
                 im = grab(h) if h else None
                 if im is None or im.size[1] < 100:  # (PCSX2 makes its windows anew: looked up again)

@@ -25,7 +25,7 @@ Tools:
   difference, with the mean difference (0..255).
 - `pcsx2_dump.py OUT.bin --after S`: PCSX2's EE RAM (32 MB) through PINE after S seconds, to compare with the port's
   `--dump-ram` (run beside `pcsx2_route.py`). PINE reads VU memory as zeros; the port's VU1 memory: `COD5_DUMP_VU1`.
-- `pcsx2_capture.py`, `pad_script.py`: plain captures and pad scripts (the port's `--pad-script` form).
+- `pcsx2_capture.py`, `pad_script.py`: plain captures and pad scripts (the port's `--pad-script` form). Both tools refuse to start beside another PCSX2 and stop if one starts.
 
 The route to level 1 (the port's `--capture-dir` pictures, one step a line):
 
@@ -52,3 +52,9 @@ again, the main menu (Cross: Campaign), then Campaign's third row **Chapter Sele
 Rhine, ...), the mission, Select Difficulty, the level's title card. The port's own pictures match PCSX2's autosave
 notice (distance 4.4) but not its title (15 - 18, the blinking "Press START"), and a looser `--match` took the wrong
 screens: route the notice only and press the rest by time (`--then`), measured from PCSX2's captures.
+
+Tried since (2026-12-04): PCSX2 takes a card folder without `_pcsx2_superblock` as a blank card and ignores the save
+folders in it. With page 0 of a formatted 8 MB card as the superblock (512 bytes; PCSX2's own are 8192) the game still
+found no save (Select Profile, then "No Call of Duty save data present"). Next: an 8192-byte superblock, or the save
+made in PCSX2 itself. The autosave notice waits for Cross; `--tap CROSS` with PCSX2's own title picture as
+`--start-after` (`--match 6`) gets to the title reliably.
