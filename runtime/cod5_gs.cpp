@@ -74,6 +74,9 @@ namespace cod5::gs
             float uvScale[2] = {1, 1};
             // The batch is the glow's palette lookup (glowLookup): the half frame's image, copied to kGlowLuma before it (0: not).
             uint8_t lookupSource = 0;
+            // The batch is the colour grade's palette lookup (gradeLookup): one full-frame draw, the frame so far copied
+            // to kGlowLuma before it.
+            bool grade = false;
             // The batch scales the frame so far (Cd x As / Cd x FIX with a factor above 1): drawn as the frame sampled and
             // modulated (0 when not).
             uint32_t frameScale = 0;
@@ -111,6 +114,7 @@ namespace cod5::gs
             uint64_t test = 0, zbuf = 0; // TEST_n, ZBUF_n (for the draw dump)
             uint32_t source = 0xffffffffu; // the VU1 program and entry that kicked it (0xffffffff: a DMA chain)
             uint64_t call = 0; // the VU1 call's number (COD5_VU1_TRACE_CALL)
+            uint64_t tex1 = 0; // TEX1_n (for the draw dump)
         };
         std::vector<PendingDraw> g_pending;
         bool g_fromVu1 = false;
@@ -147,7 +151,7 @@ namespace cod5::gs
             {
                 PendingDraw d{{gs.clip[0], gs.clip[1], gs.clip[2], gs.clip[3]}, gs.material, std::move(gs.batch), gs.texture,
                               gs.batchKey[8], gs.batchKey[5], gs.batchKey[6],
-                              g_fromVu1 ? g_kickSource : 0xffffffffu, g_fromVu1 ? g_kickCall : 0};
+                              g_fromVu1 ? g_kickSource : 0xffffffffu, g_fromVu1 ? g_kickCall : 0, gs.batchKey[2]};
                 if (gs.zPass)
                 {
                     PendingDraw z = d;
@@ -160,6 +164,43 @@ namespace cod5::gs
                     z.material.blend = Material::Blend::Opaque;
                     g_pending.push_back(std::move(d));
                     g_pending.push_back(std::move(z));
+                }
+                else if (gs.grade)
+                {
+                    // One draw over the whole frame (the target is the frame's size): the frame so far copied to
+                    // kGlowLuma, then the lookup reading it at the same pixel.
+                    const bozo::render::Screen s = screen();
+                    d.vertices.assign(6, d.vertices.front());
+                    const float quad[6][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 0}, {1, 1}, {0, 1}};
+                    for (int k = 0; k < 6; ++k)
+                    {
+                        Vertex &v = d.vertices[k];
+                        v.x = s.originX + quad[k][0] * s.width;
+                        v.y = s.originY + quad[k][1] * s.height;
+                        v.u = quad[k][0];
+                        v.v = quad[k][1];
+                        v.q = 1.0f;
+                        v.rgba = 0x80808080u;
+                    }
+                    d.clip[0] = s.originX; d.clip[1] = s.originY; d.clip[2] = s.originX + s.width; d.clip[3] = s.originY + s.height;
+                    PendingDraw copy = d;
+                    copy.texture = nullptr;
+                    Material &cm = copy.material;
+                    cm = Material{};
+                    cm.textured = true;
+                    cm.fromFrame = 1;
+                    cm.source = 0;
+                    cm.target = kGlowLuma;
+                    cm.textureFunction = Material::TextureFunction::Decal;
+                    cm.textureAlpha = true;
+                    cm.nearest = true;
+                    cm.useQ = d.material.useQ;
+                    cm.colourMask = 0xf;
+                    cm.depthTest = cm.depthWrite = false;
+                    cm.targetWidth = d.material.targetWidth; // (the lookup reads it at the same pixel: the same size)
+                    cm.targetHeight = d.material.targetHeight;
+                    g_pending.push_back(std::move(copy));
+                    g_pending.push_back(std::move(d));
                 }
                 else if (gs.lookupSource)
                 {
@@ -254,6 +295,15 @@ namespace cod5::gs
         bool glowChain(uint32_t fbp) { return fbp >= g_glowBase && fbp < g_glowBase + 0x70u; }
         // A target's key: the chain's buffers from 0x150 whatever its base (one set of images for the cutscene and play).
         uint32_t targetKey(uint32_t fbp) { return glowChain(fbp) ? fbp - g_glowBase + 0x150u : fbp; }
+        // The colour grade (The Rhine; docs/RECOMP_NOTES.md): FIX passes put the frame's grey in the base's blue channel
+        // (FBW 8), then each of its pages is read back as PSMT8 into its own red, green and alpha (FBMSK 0x00ff0000),
+        // sprites in the GS's byte layout that read the blue byte: the grey through the CLUT's curve.
+        bool gradeLookup(uint64_t tex0, uint64_t frame)
+        {
+            const uint32_t fbp = static_cast<uint32_t>(frame & 0x1ffu);
+            return ((tex0 >> 20) & 0x3fu) == 0x13u && (tex0 & 0x3fffu) == fbp * 32u && glowChain(fbp) && fbp < g_glowBase + 0x38u &&
+                   ((frame >> 16) & 0x3fu) == 8u && ((frame >> 24) & 0x3fu) == 0u && (frame >> 32) == 0x00ff0000u;
+        }
         // The glow's palette pass: the trick pages read as PSMT8H into base + 0x38 (the half frame, FBW 4).
         bool glowLookup(uint64_t tex0, uint64_t frame)
         {
@@ -298,6 +348,7 @@ namespace cod5::gs
             gs.zPass = false;
             gs.uvScale[0] = gs.uvScale[1] = 1.0f;
             gs.lookupSource = 0;
+            gs.grade = false;
             if (const uint64_t f = gs.frame[c]; distanceBlur(static_cast<uint32_t>(f & 0x1ffu), static_cast<uint32_t>(f >> 16) & 0x3fu,
                                                              static_cast<uint32_t>(f >> 24) & 0x3fu))
                 g_glowBase = static_cast<uint32_t>(f & 0x1ffu); // (the end-of-frame chain's base: its first draw)
@@ -331,6 +382,28 @@ namespace cod5::gs
                     gs.uvScale[0] = tw / sc.width;
                     gs.uvScale[1] = th / sc.height;
                     sampled = true;
+                }
+                else if (gradeLookup(tex0, gs.frame[c]))
+                {
+                    // The colour grade's palette pass, a page at a time: drawn at the first (the chain's base) over the
+                    // whole frame, its index the frame's grey (R, G, B x 0x2b, 0x2a, 0x2b in 128ths: the FIX passes that
+                    // build the blue channel it reads), the other pages left out.
+                    static const auto lookup = [] {
+                        auto p = std::make_shared<Material::ImageProcessing>();
+                        p->paletteSource = kGlowLuma;
+                        p->paletteWeights = {43, 42, 43};
+                        return std::shared_ptr<const Material::ImageProcessing>(p);
+                    }();
+                    gs.texture = (gs.frame[c] & 0x1ffu) == g_glowBase ? cod5::tex::paletteRow(tex0) : nullptr;
+                    if (gs.texture)
+                    {
+                        m.imageProcessing = lookup;
+                        m.textureFunction = Material::TextureFunction::Decal;
+                        m.textureAlpha = true;
+                        gs.grade = true;
+                    }
+                    else
+                        gs.skip = true;
                 }
                 else if (glowLookup(tex0, gs.frame[c]))
                 {
@@ -372,7 +445,7 @@ namespace cod5::gs
                     // them, TEX1 MMAG bilinear)
                     m.nearest = !((glowChain(tbp / 32u) || glowChain(static_cast<uint32_t>(gs.frame[c] & 0x1ffu))) &&
                                   ((gs.tex1[c] >> 5) & 1u) != 0);
-                else if (gs.lookupSource)
+                else if (gs.lookupSource || gs.grade)
                     m.nearest = true;
                 else
                 {
@@ -1431,9 +1504,9 @@ namespace cod5::gs
                         {
                             f0 = std::min(f0, x.fog); f1 = std::max(f1, x.fog);
                         }
-                        std::printf("[cod5:draw]       %s/0x%x call %llu frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f\n", d.source == 0xffffffffu ? "dma" : cod5::vu1::programName(d.source), d.source & 0xffffu, (unsigned long long)d.call,
+                        std::printf("[cod5:draw]       %s/0x%x call %llu frame %016llx test %llx zbuf %llx fog %d colour %06x vertex fog %.3f..%.3f nearest %d tex1 %llx\n", d.source == 0xffffffffu ? "dma" : cod5::vu1::programName(d.source), d.source & 0xffffu, (unsigned long long)d.call,
                                     (unsigned long long)d.frame, (unsigned long long)d.test, (unsigned long long)d.zbuf,
-                                    d.material.fog, d.material.fogColour, f0, f1);
+                                    d.material.fog, d.material.fogColour, f0, f1, (int)d.material.nearest, (unsigned long long)d.tex1);
                     }
                     // COD5_DRAW_VERTS=<n>: the first n vertices of each draw (x, y, z, q, u, v, rgba).
                     static const int verts = std::getenv("COD5_DRAW_VERTS") ? std::atoi(std::getenv("COD5_DRAW_VERTS")) : 0;

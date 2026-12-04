@@ -287,8 +287,9 @@ The rest of the campaign, each level reached with MissionSuccess and Cross on "C
 (`COD5_CHEATS=god`): Betio Airfield, Codename: Forager, Mount Tapochau, Ettelbruck, The Race to Bastogne (the tank),
 The Relief of Bastogne, Battle of Bure, The Rhine, Braunau am Inn, Typhoon of Steel and Shuri Castle each load (title
 card, memory card save, "You have unlocked the second Campaign!" after level 3) and play: cutscenes, HUD, objectives,
-checkpoints. After Shuri Castle the game saves and returns to the title screen. Not played through; The Rhine's green
-tint and the blocky orange sky over the race to Bastogne are not checked against PCSX2 yet.
+checkpoints. After Shuri Castle the game saves and returns to the title screen. Not played through, and not compared
+with PCSX2 yet. The blocky orange sky over the race to Bastogne is the sky dome's own sampling: TEX1 0xfb100000200,
+MMAG and MMIN nearest, K -4.9, a 256 x 256 texture stretched about six times.
 - **Mount Tapochau drawn nearly white**: the end of frame's horizon haze. Asura clears FBP 0xe0's alpha (the Z
   buffer's top byte: FBMSK 0x00ffffff, an opaque sprite with alpha 0), writes a gradient there over the horizon where
   the depth test passes, copies it into 0x180's alpha, and adds blurred copies of a grey fill weighted by it. The
@@ -303,6 +304,16 @@ tint and the blocky orange sky over the race to Bastogne are not checked against
   dead at line 230, and the snow in play looked washed out. A draw into a target at the Z buffer's address now sets
   `Material::frameDepth` (the target tests the main frame's depth; it takes the frame's size). Level 1's farm draws
   as before (the A/B differs only where the grass sways); the haze in the snow levels now sits on the horizon.
+- **The Rhine darkened and green**: its end of frame grades colour with another trick of the GS's memory. In the
+  chain's base (0x150, FBW 8) FIX passes build the frame's grey in the blue channel (R, G, B x 0x2b, 0x2a, 0x2b in
+  128ths), then each of the base's 56 pages is read back as PSMT8 (TBP = FBP, sprites starting at u 8, v 0: the
+  blue byte, as PCSX2's channel shuffle reads it) through the CLUT into its own red, green and alpha (FBMSK
+  0x00ff0000). A pass makes the base's colour its alpha (Cs x Ad), and the frame is mixed 45% toward it (blend
+  0121, FIX 0x3a) before the weapon is drawn. The CLUT is the identity ramp, so the effect is a 45% desaturation. The
+  port read the PSMT8 pages from texture memory, where the base's colour never is: the alpha stayed near 0 and the
+  frame was darkened 45% with its green kept. Drawn now as one full-frame palette lookup (the renderer's
+  `ImageProcessing::paletteSource`, weights 43, 42, 43, as the glow's) at the first page, the others left out. Only
+  The Rhine changes among levels 7 to 13; level 1's farm is identical.
 
 Found and fixed on the way:
 - **VU1 program recognition**: Asura uploads its images over one another (the 17-pair image at 0 over the start of the
