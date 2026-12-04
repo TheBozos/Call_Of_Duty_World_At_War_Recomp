@@ -42,3 +42,13 @@ native/frame_008450.png CROSS   # Basic Training
 ```
 
 What it showed (2026-12-03) is in docs/RECOMP_NOTES.md, "PCSX2 compared".
+
+Reaching a later level (2026-12-04, not finished: another project's PCSX2 started): PCSX2's slot 1 is a folder card,
+so a copy of the port's card after the last level (`--card-dir`'s `mc0/BASLUS-21746COD501`) in a new folder under the
+data folder's `memcards`, named in `PCSX2.ini`'s `Slot1_Filename`, has every level unlocked. With a save the boot is:
+the autosave notice (Cross), the title (Start), the card checked and loaded, Select Profile (Cross), the card loaded
+again, the main menu (Cross: Campaign), then Campaign's third row **Chapter Select** (Down, Down, Cross), the campaign
+(Winter Offensive: Ettelbruck, The Race to Bastogne, The Relief of Bastogne, Battle of Bure; Victory in Europe: The
+Rhine, ...), the mission, Select Difficulty, the level's title card. The port's own pictures match PCSX2's autosave
+notice (distance 4.4) but not its title (15 - 18, the blinking "Press START"), and a looser `--match` took the wrong
+screens: route the notice only and press the rest by time (`--then`), measured from PCSX2's captures.
