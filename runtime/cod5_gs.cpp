@@ -508,6 +508,10 @@ namespace cod5::gs
                     m.target = t->image;
                     m.targetWidth = t->width;
                     m.targetHeight = t->height;
+                    // An opaque draw writes its own alpha (As) into a target, as the GS does: the renderer's default of
+                    // 1.0 turned the end of frame's alpha clear (FBP 0xe0, FBMSK 0x00ffffff, alpha 0) into "far" over the
+                    // whole frame, and the horizon haze that reads it whitened every pixel (level 5).
+                    m.frameAlpha = true;
                 }
                 else
                     gs.skip = true;
