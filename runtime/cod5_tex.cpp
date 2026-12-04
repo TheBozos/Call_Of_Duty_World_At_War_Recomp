@@ -601,8 +601,8 @@ namespace cod5::tex
         // Each 8 KB page's hash, kept until the page changes (its generation): a big texture's content is told by its
         // pages' hashes, not by hashing all it reads again. The post effects read the whole store (a 1024 x 1024 T8 or
         // CT16 view from block 0, through several palettes), and each frame's uploads change a page of it somewhere:
-        // re-hashed whole, 1 to 2 MB each, several times a frame, they were most of the GS stage's time in the Battle of
-        // Bure's foliage.
+        // re-hashed whole, 1 to 2 MB each, several times a frame, they were most of the GS stage's time in The Rhine's
+        // foliage (its colour grade is such a view).
         std::array<uint64_t, 512> g_pageHash{};
         std::array<uint64_t, 512> g_pageHashGeneration{}; // the page's generation the hash is of (~0: none yet)
         bool g_pageHashesValid = false;

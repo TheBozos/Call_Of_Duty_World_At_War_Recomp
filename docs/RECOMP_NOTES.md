@@ -637,8 +637,8 @@ Quit Game after Quit To Menu), and the window's video settings under Video Optio
   the frames, and the player held forward for the same EE time walks the same ground (4.98 units at 30, 5.02 at 60,
   Codename: Forager). Video Options' Frame Rate row (30 (Console) / 60, saved in the user folder's `cod5.ini`) writes
   60.0 there at each frame end in a window; headless and recorded runs keep the console's 30. Cutscenes and the front
-  end keep their own 30 pictures a second. Every level's state in play, in a hidden window: 60, but the Battle of Bure's
-  foliage at 40, held by the GS stage thread (23.6 ms a frame).
+  end keep their own 30 pictures a second. Every level's state in play, in a hidden window: 60, but The Rhine's foliage
+  at 40, held by the GS stage thread (23.6 ms a frame).
 - **The GS stage's texture checks.** 60% of that thread's time was `cod5::tex::decode` without decoding: the post
   effects read the whole GS memory as 1024 x 1024 textures from block 0 (T8 through several palettes, and CT16), and
   each frame's uploads change a page of it somewhere, so the decoded texture's generation no longer matched and the
