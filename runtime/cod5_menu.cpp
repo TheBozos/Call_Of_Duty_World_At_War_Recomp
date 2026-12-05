@@ -390,6 +390,7 @@ namespace cod5::menu
         };
         Mouse g_mouse;
         std::vector<uint16_t> g_inject;
+        std::atomic<bool> g_injecting{false}; // a press queued or still held (MenuPad's)
         std::atomic<bool> g_held{false}; // the game thread's: a menu's time (the cursor free, its clicks the menus')
 
         // The game's frame rate: Asura's limiter holds each frame to 1 / the float at 0x583b50 (30 in every level). The
@@ -729,10 +730,14 @@ namespace cod5::menu
                     return;
                 std::lock_guard<std::mutex> lock(g_lock);
                 if (g_inject.empty())
+                {
+                    g_injecting.store(false, std::memory_order_relaxed);
                     return;
+                }
                 injected = g_inject.front();
                 g_inject.erase(g_inject.begin());
                 injectFrames = kInjectHeld + kInjectGap;
+                g_injecting.store(true, std::memory_order_relaxed);
             }
 
             void step(uint16_t raw)
@@ -942,12 +947,16 @@ namespace cod5::menu
         bool on = false;
         float x = 0, y = 0;
         int button = 0;        // 0: hover (move there only), else the click's
-        int sentAt = -1;       // the selection when the last press was sent
-        uint64_t sentFrame = 0;
         int presses = 0;
         int stuck = 0;         // presses the selection did not follow
+        uint64_t since = 0;    // when it began (no selection yet: given up after a second)
     };
     Intent g_intent;          // (the GS thread's)
+    // The last D-pad press sent toward a row: the selection then, and when. The next waits until the selection moved
+    // (or 10 frames), whatever the cursor did meanwhile: a real mouse moves at every frame, and a press sent before the
+    // last one showed overshoots, back and forth.
+    int g_sentAt = -1;
+    uint64_t g_sentFrame = 0;
     uint64_t g_lastMoved = 0; // the motion last seen
     int g_lastSelected = -1;
     size_t g_lastCount = 0;
@@ -1097,33 +1106,41 @@ namespace cod5::menu
                     break;
                 }
             if (!done && rowAt(c.x, c.y) >= 0)
-                g_intent = Intent{true, c.x, c.y, c.button, -1, 0, 0};
+                g_intent = Intent{true, c.x, c.y, c.button, 0, 0, frameNo};
         }
-        // The cursor moved onto a row other than the selected: there (unless a click is on its way).
+        // The cursor moved onto a row other than the selected: there (unless a click is on its way, or the cursor is
+        // still on the row already sought).
         if (m.inside && m.moved != g_lastMoved)
         {
             g_lastMoved = m.moved;
             const int at = rowAt(m.x, m.y);
-            if (at >= 0 && at != selected && !(g_intent.on && g_intent.button))
-                g_intent = Intent{true, m.x, m.y, 0, -1, 0, 0};
+            const bool same = g_intent.on && rowAt(g_intent.x, g_intent.y) == at;
+            if (at >= 0 && at != selected && !(g_intent.on && g_intent.button) && !same)
+                g_intent = Intent{true, m.x, m.y, 0, 0, 0, frameNo};
         }
 
+        // The last press shown (the selection moved), or given up waiting for it.
+        const bool busy = g_injecting.load(std::memory_order_relaxed);
+        bool waiting = false;
+        if (g_sentAt >= 0)
+        {
+            if (selected >= 0 && selected != g_sentAt && !busy)
+                g_sentAt = -1, g_intent.stuck = 0;
+            else if (frameNo >= g_sentFrame + 10 && !busy)
+                g_sentAt = -1, ++g_intent.stuck; // (a row the D-pad does not reach: given up after two presses in vain)
+            else
+                waiting = true;
+        }
         if (g_intent.on)
         {
             Intent &in = g_intent;
             const int target = rowAt(in.x, in.y);
-            const bool waiting = in.sentAt >= 0 && selected == in.sentAt && frameNo < in.sentFrame + 10;
-            if (in.sentAt >= 0 && !waiting && selected == in.sentAt)
-                ++in.stuck, in.sentAt = -1; // (a row the D-pad does not reach: given up after two presses in vain)
-            else if (in.sentAt >= 0 && selected >= 0 && selected != in.sentAt)
-                in.stuck = 0;
             std::lock_guard<std::mutex> lock(g_lock);
-            if (target < 0 || in.presses > 24 || in.stuck >= 2 || (selected < 0 && frameNo > in.sentFrame + 30 && in.sentFrame))
+            if (target < 0 || in.presses > 24 || in.stuck >= 2 || (selected < 0 && frameNo > in.since + 30))
                 in.on = false;
-            else if (selected < 0 || waiting || !g_inject.empty())
+            else if (selected < 0 || waiting || busy || !g_inject.empty())
             {
-                if (!in.sentFrame)
-                    in.sentFrame = frameNo; // (no selection yet: wait for one)
+                // (waiting: for a selection, for the last press to show)
             }
             else if (target == selected)
             {
@@ -1137,7 +1154,7 @@ namespace cod5::menu
             else if (target >= gameRows && selected >= gameRows)
             {
                 g_ui.row = target - gameRows; // between the port's rows: its cursor set
-                in.sentAt = selected, in.sentFrame = frameNo, ++in.presses;
+                g_sentAt = selected, g_sentFrame = frameNo, ++in.presses;
             }
             else
             {
@@ -1145,7 +1162,8 @@ namespace cod5::menu
                 const uint16_t dir = std::fabs(a.y0 - b.y0) <= 4.0f ? (b.x0 > a.x0 ? kPadRight : kPadLeft)
                                                                      : (b.y0 > a.y0 ? kPadDown : kPadUp);
                 g_inject.push_back(dir);
-                in.sentAt = selected, in.sentFrame = frameNo, ++in.presses;
+                g_injecting.store(true, std::memory_order_relaxed);
+                g_sentAt = selected, g_sentFrame = frameNo, ++in.presses;
             }
         }
         if (!presses.empty())

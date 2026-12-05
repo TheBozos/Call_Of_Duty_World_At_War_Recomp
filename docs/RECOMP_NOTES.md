@@ -901,6 +901,14 @@ Every screen from boot to play takes the mouse as well as the pad (`runtime/cod5
   on the selected row is Cross (a row with a value: Right; the right button: Left, or Triangle); the wheel is Up / Down.
   Between the port's rows its cursor is set at once. The presses go through the wrapped pad, each held 3 frames and
   released 3.
+- **A real mouse moves at every frame.** The first build restarted its way to the row at each motion and forgot the
+  press on its way: a second press went before the first showed, the selection overshot and came back, Select
+  Difficulty and the pause menu cycled while the cursor moved, and a click then read a stale selection (Right on a
+  value row: Video Options' resolution, display, render scale and anti-aliasing stepped by themselves, render scale
+  4 at 4 pictures a second). Now the last press is the menu's, not the way's: the next waits until the pad has
+  released it and the selection moved (or 10 frames), and motion over the row already sought keeps the way. Checked
+  with a cursor moved at every frame: Regular -> Veteran -> Easy -> Hardened clicked, one press a row and no overshoot;
+  the pause menu's Video Options down to Frame Rate and a click: that row alone stepped, once.
 - Checked by `COD5_MOUSE_SCRIPT=<game frame>:<x>,<y>[:L|R|U|D];...` (the cursor in frame coordinates as shown; L / R
   click, U / D wheel) in hidden windows, `COD5_MOUSE_TRACE=1` printing each step: boot by mouse alone (the autosave
   notice's Continue, Press START, Select Profile by hover and click, No save data, the main menu's OPTIONS hover and
