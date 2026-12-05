@@ -591,7 +591,23 @@ first minutes of play with the player standing still; `compare.py` paired the pi
   greyer foliage); PCSX2's is warmer and greener with more contrast, so the grade's 45% desaturation is likely too
   strong or reads the wrong channel.
 
-All three point at the end of frame's post effects (haze, grade) rather than the scene's draws. Not fixed yet.
+All three point at the end of frame's post effects (haze, grade) or the sky's texture rather than the scene's draws. Not
+fixed yet. The Bastogne sky, looked into first (2026-12-05):
+
+- The sky is one draw at the start of each frame: 36 vertices, a 256 x 256 PSMT8 at block 0x3000 (TEX0
+  2006ff8621313000: CBP 0x37fc, CT32, CSM1, CLD 1), modulated by 0x4e, TEX1 nearest. Its v runs 0.34 at the top of
+  the screen to 0.5 at the horizon, as the texture's own horizon line is placed. Block 0x3000 is also the haze chain's
+  FBP 0x180 and the streaming area the game uploads each object's texture into.
+- In the port's GS order, the palette (0x37fc) and the texels (0x3000, 128 x 128 CT32) are uploaded just before the
+  sky draws, and the next object's 4-bit texture goes over 0x3000 after it. Closing the open batch at each upload, and
+  copying the palette at the TEX0 write instead of at the decode, change nothing in that frame.
+- PCSX2's sky has no texel structure at all (contrast-stretched: smooth, where the port's shows its x6 nearest blocks).
+  The console draws something near uniform there, not this texture as the port decodes it. The texture alone set to
+  palette entry 0 gives a dark navy sky, not PCSX2's pale one, so the end of frame does not lighten a dark sky that far.
+- Ground truth from PCSX2: a save state through PINE (MsgSaveState, 9) holds GS.bin, its 4 MB of GS memory last
+  (offset 509 in version 9); with the software renderer (Renderer = 13) the frame buffers are in it too. Its palettes
+  at 0x37fc / 0x3ffc are not the port's at the sky's decode. Next: record the GIF stream order in PCSX2 around the sky
+  (when PATH3 lands against the sky's XGKICK), which the save state cannot show.
 
 ## Stages
 
