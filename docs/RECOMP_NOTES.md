@@ -754,10 +754,12 @@ Two of the GS's rules the port lacked, added on the way:
   dozen vertices in 20,000); no measurable change.
 
 **The same moment, and the average (2026-12-05, closed: no GS fault).** `gsdump4` (PCSX2 frames 6000-6001) against
-the port's 9288, whose picture it matches. The scene and the depth fade agree on the ground (-3 ... +4 by band). After
-the fade the port's sky is 11-21 darker, which the fog covers later. Then one draw differs: the fog's full-screen
-sprites (T8 0x3000, CLUT 0x37fc, (Cs - Cd) As + Cd, GEQUAL). PCSX2's brighten the picture +21 ... +30, the port's
-+5 ... +9.
+the port's 9288, whose picture it matches. The scene and the depth fade agree on the ground (-3 ... +4 by band). Then
+one draw differs: the fog's full-screen sprites (T8 0x3000, CLUT 0x37fc, (Cs - Cd) As + Cd, GEQUAL). PCSX2's brighten
+the ground +18 ... +30, the port's +3 ... +6. (The top rows' figures in this paragraph were taken over a black sky. A
+picture's sky (T8 0x3800, CLUT 0x3ffc, the first draw of its picture) is sent after the previous picture's fade, in
+the GS frame before. A switch that drops every draw after a fade until the frame's end drops the next picture's sky
+too. The sky's own check is below.)
 - **The port draws what the game gives it.** The port's own vertices, put through the GS's rules (bilinear in
   sixteenths, As = texel alpha x vertex alpha >> 7, the blend truncated) on its frame before the draw, give the port's
   change (+7 / +9 / +7 / +4 / +3 / +5 / +6 / +6 against +9 / +9 / +7 / +4 / +3 / +5 / +6 / +5). The same rules give
@@ -777,6 +779,13 @@ sprites (T8 0x3000, CLUT 0x37fc, (Cs - Cd) As + Cd, GEQUAL). PCSX2's brighten th
   (this one, and the 24 pairs above) is the sprites' placement at that moment, not a rule of the GS or a fault of the
   port that shows on average. Why the placement differs (the game's random draws, its timer, or the EE's floats) is
   not traced.
+- **The sky through the fade is PCSX2's.** Dropping only the draws into the faded buffer from its fade on (the next
+  picture's sky goes to the other one) gives the port's picture before and after the fade at 9288. Before: sky rows
+  0-100 at (76.1, 69.7, 63.7) against PCSX2's (76.0, 69.9, 63.8); by band -0.2 / +0.3 / +1.7 at the top. After:
+  (123.1, 121.1, 119.2) against (123.1, 121.2, 119.3); by band -0.0 / -0.2 / +0.6. The fade turns depth 0 (index 0,
+  alpha 90) toward a grey of 143 on both sides. The finished picture's sky is 17 darker at this moment (157 against
+  174) because of the fog sprites above and the glow over them. Over the whole race the top third averages +2.3 (fog)
+  and +3.6 (no fog), port - PCSX2.
 
 ## Stages
 
