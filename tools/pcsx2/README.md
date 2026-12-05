@@ -43,7 +43,27 @@ native/frame_008450.png CROSS   # Basic Training
 
 What it showed (2026-12-03) is in docs/RECOMP_NOTES.md, "PCSX2 compared".
 
-Reaching a later level (2026-12-04, not finished: another project's PCSX2 started): PCSX2's slot 1 is a folder card,
+## Beside other PCSX2 instances: the pad as a cheat (2026-12-05)
+
+- `pcsx2_pad_pnach.py SCRIPT > OUT.pnach` (from VP2S_Recomp): hooks the game's `scePadRead` (0x426058) and writes the
+  script's pad report over what it returns, by the game's own read count (30 a second; the first about 8 s after
+  launch). Exact and repeatable, no device: nothing reaches other PCSX2 instances, and theirs don't reach this one.
+- `pcsx2_cheat_run.py SCRIPT OUTDIR [--seconds S] [--every E]`: writes the cheat into an instance folder of its own
+  (`COD5_PCSX2_CHEAT_DATA`), boots, captures the window every E seconds as `pcsx2_tNNNNN_rNNNN.png` (time in tenths,
+  reads so far through PINE slot 28013).
+- The instance folder: `PCSX2/inis/PCSX2.ini` with every pad and hotkey binding removed, `[InputSources]` SDL and
+  Keyboard false, an absolute `Bios`, `PINESlot = 28013`, slot 1 on a card file; `PCSX2/gamesettings/SLUS-21746_BFF3DBCB.ini`
+  with `[EmuCore] EnableCheats = true`. The pnach has no `[group]` header: PCSX2 applies ungrouped lines whenever cheats
+  are on (a group only once enabled).
+- The card: a formatted 8 MB card file with the port's save added (`ps2mc.py add CARD OUT DIR`, from
+  Breath_Of_Fire_Dragon_Quarter_Recomp's tools, DIR the port's `mc0/BASLUS-21746COD501` after the last level). PCSX2
+  loads it, and Chapter Select reaches every level.
+- `routes/`: read-counted routes to Ettelbruck, The Race to Bastogne and The Rhine. What they showed:
+  docs/RECOMP_NOTES.md, "Three later levels".
+
+The older tools (`pcsx2_route.py`, `pcsx2_capture.py`) use the virtual pad and still refuse to run beside another PCSX2.
+
+Reaching a later level with the virtual pad and a folder card (2026-12-04, superseded by the card file above): PCSX2's slot 1 is a folder card,
 so a copy of the port's card after the last level (`--card-dir`'s `mc0/BASLUS-21746COD501`) in a new folder under the
 data folder's `memcards`, named in `PCSX2.ini`'s `Slot1_Filename`, has every level unlocked. With a save the boot is:
 the autosave notice (Cross), the title (Start), the card checked and loaded, Select Profile (Cross), the card loaded

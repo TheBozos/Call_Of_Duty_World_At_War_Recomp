@@ -1,0 +1,5 @@
+300:CROSS/4,1050:START/4,1650:CROSS/4,2250:CROSS/4
+2330:DOWN/4,2370:DOWN/4,2420:CROSS/4   # Chapter Select
+2500:DOWN/4,2540:DOWN/4,2580:CROSS/4   # Campaign 3, Victory in Europe
+2660:CROSS/4      # The Rhine
+2740:CROSS/4      # Select Difficulty; play from about read 5100

@@ -571,6 +571,28 @@ Against PCSX2 (`docs/pcsx2_glow.png`: PCSX2, the port before, after), the farm i
 119 / 101 before; PCSX2 142 / 131 / 113), the median difference per picture over the route's pictures 11.8 -> 8.0 / 255
 (the cutscene's 8.6 -> 8.3). The window holds 30 game frames/s there as before.
 
+### Three later levels (2026-12-05)
+
+PCSX2 now runs beside other projects' PCSX2 instances: its pad is a cheat inside the game (`tools/pcsx2/pcsx2_pad_pnach.py`,
+from VP2S_Recomp: World at War's `scePadRead` at 0x426058 hooked, the script's report written over what it returns,
+indexed by the game's own reads, 30 a second), its data folder has no pad bindings and no SDL, so no virtual pad and no
+device is shared. The port's save reached PCSX2 as a formatted card file (`ps2mc.py add`, Breath_Of_Fire_Dragon_Quarter_Recomp's
+tool, onto a formatted 8 MB card): PCSX2 loaded it, Select Profile showed Shuri Castle, and Chapter Select reached
+every level. The routes (`tools/pcsx2/routes/`) and the port's same presses from `chapter.state` gave each level's
+first minutes of play with the player standing still; `compare.py` paired the pictures:
+
+- **Ettelbruck** (`docs/pcsx2_ettelbruck.png`, median difference 17.9 / 255): the same view, but the port is washed
+  out. The distant houses and trees sit deeper in a grey haze, the sky is lighter and flatter, the snow whiter; PCSX2's
+  sky is darker with more contrast, its far trees clearer.
+- **The Race to Bastogne** (`docs/pcsx2_bastogne.png`, 27.4): the port's sky is brown-orange from the horizon up; PCSX2's
+  is pale grey, warm only in a band at the horizon. The orange sky was put down to the sky dome's own sampling
+  above; PCSX2 shows it is not the console's look.
+- **The Rhine** (`docs/pcsx2_rhine.png`, 15.4): the same view and lighting, the port cooler and flatter (a bluish sky,
+  greyer foliage); PCSX2's is warmer and greener with more contrast, so the grade's 45% desaturation is likely too
+  strong or reads the wrong channel.
+
+All three point at the end of frame's post effects (haze, grade) rather than the scene's draws. Not fixed yet.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.

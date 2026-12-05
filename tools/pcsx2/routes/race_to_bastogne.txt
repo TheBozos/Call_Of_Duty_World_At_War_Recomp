@@ -1,0 +1,5 @@
+300:CROSS/4,1050:START/4,1650:CROSS/4,2250:CROSS/4
+2330:DOWN/4,2370:DOWN/4,2420:CROSS/4   # Chapter Select
+2500:DOWN/4,2550:CROSS/4               # Winter Offensive
+2630:DOWN/4,2670:CROSS/4               # The Race to Bastogne
+2750:CROSS/4      # Select Difficulty; the tank from about read 4100

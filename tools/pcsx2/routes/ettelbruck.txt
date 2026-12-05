@@ -1,0 +1,9 @@
+# Read counts (the game's pad reads, 30 a second). With the card holding the port's save (every level unlocked):
+300:CROSS/4       # the autosave notice
+1050:START/4      # the title (it comes up at about read 1007)
+1650:CROSS/4      # Select Profile, after the card is checked and loaded
+2250:CROSS/4      # main menu: Campaign
+2330:DOWN/4,2370:DOWN/4,2420:CROSS/4   # Campaign: Chapter Select
+2500:DOWN/4,2550:CROSS/4               # Campaign 2, Winter Offensive
+2630:CROSS/4      # Ettelbruck
+2710:CROSS/4      # Select Difficulty; the intro film, then play from about read 5400
