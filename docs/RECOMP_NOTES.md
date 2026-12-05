@@ -793,6 +793,34 @@ too. The sky's own check is below.)
   the 172 pairs of the whole race: warmth 12.8 port, 12.6 PCSX2; horizon brightness 167.1 / 163.9; upper sky 158.2 /
   156.4. In each stretch (no fog, fog, the end) the warmth differs by 0.4 or less, except 1.3 at the end.
 
+**Ettelbruck's haze, stage by stage (2026-12-05, closed: no GS fault).** Over the pairs Ettelbruck was hazier than
+PCSX2 (+2.7 overall, the sky up to +10). `gsdump_ett3` (PCSX2 frame 7200) against the port's frames 10880, 11930 and
+12830 (the same view, the player still), each stage left out in turn. Grid regions, port against PCSX2:
+
+| stage (adds) | sky | trees / house | bank | snow |
+|---|---|---|---|---|
+| before the fade | 107-133 / 103 | 109-128 / 109 | 139 / 138 | 181 / 179 |
+| before the glow | 67-73 / 65 | 61-64 / 59 | 115-116 / 116 | 180 / 178 |
+| the glow's add | +0 / +0 | +0..4 / +0 | +4..6 / +3 | +5.5 / +4.7 |
+| the haze's add | +41.6 / +36.4 | +47.5 / +51.4 | +6.1 / +5.3 | +4.9 / +3.9 |
+| finished | 109-115 / 101 | 111-114 / 111 | 126-128 / 125 | 190 / 187 |
+
+- **The sky before the glow.** The scene's sky is the sky texture, near white (253), under a far fog layer (TBP 0x3000
+  PSMT4, CLUT 0x35fc, colour 40, 41, 42, (Cs - Cd) x As + Cd, Z 843 GEQUAL, AREF 124 FB_ONLY, its UVs scrolling). In
+  PCSX2 it takes the sky from 249 to 93; in the port from 224 to 107-133. Row by row its darkening moves between 83 and
+  153 from one frame to the next, so the sky before the fade depends on the moment. Then the depth fade (CLUT 76, 82,
+  102, alpha 90 at the sky's index, the port's the same) and the clouds (TBP 0x3800, -24 / -15..-24).
+- **The haze's shape is PCSX2's.** Its add row by row (left, middle, right of the picture) follows PCSX2's within a
+  few levels. It is +1 flat where only the last level reaches (5.0 against 4.0) and +3..6 over the top rows; on the left
+  it ends a little sooner (rows 40-50 of 140: -7..-12). Over rows 0-100, left two thirds: 26.3 against 25.1.
+- Tried, not kept: the engine's `Renderer::setGsArithmetic` (scene draws and image passes truncated to bytes as on the
+  GS). The haze's top rows come to +2, the floor stays +1, and the finished picture is 1.5 to 4 darker everywhere:
+  Ettelbruck 10900 / 13500 against PCSX2 8.21 -> 8.20 / 9.09 -> 9.75, the Rhine 15.20 -> 15.20 (already 9 darker than
+  PCSX2's), Bastogne 8300 / 9800 26.45 -> 24.01 / 12.21 -> 11.51, level 1 1.3 darker, the menu unchanged.
+- Caution for stage switches: block 0x3000 is both the haze's 32-bit target and the scene's 4- and 8-bit textures
+  (Bastogne's fog sprites, Ettelbruck's far fog, the rifle). A switch that drops reads of TBP 0x3000 must keep to PSMCT32
+  reads, or it takes those draws with it. The Bastogne figures above ("the haze +2.4 / +1.3") may include them.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
