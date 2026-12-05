@@ -726,7 +726,7 @@ port's particles weaker over the ground and not over the sky (the sky is Z 0, so
 there: the depth test over the ground is the next suspect), and the palette 0x37fc at the dump's draw (the port's,
 read at another moment, is a grey ramp with alpha 0x80 throughout; PCSX2's at 697815 is not).
 
-**What it is not, and two GS rules added (2026-12-05, still open).** With a new dump (`gsdump3`, its frame closest
+**What it is not, and two GS rules added (2026-12-05).** With a new dump (`gsdump3`, its frame closest
 to the port's 8300):
 - **The particles' texture.** Block 0x3000 holds two 512 x 512 atlases in turn within a frame (CLUT 0x37fc each:
   PCSX2's draws 733299-302 read one, 733381-388 the other). The port decodes both. Its indices and palette at those
@@ -752,6 +752,31 @@ Two of the GS's rules the port lacked, added on the way:
 - **XYZ2's Z clamped.** Its Z is 32 bits; past the Z buffer's format (Z24 0xffffff, Z16 0xffff) it is clamped to the
   format's largest, as PCSX2 does, where the engine kept 24 bits. Bastogne's nearest smoke quads come over 24 bits (a
   dozen vertices in 20,000); no measurable change.
+
+**The same moment, and the average (2026-12-05, closed: no GS fault).** `gsdump4` (PCSX2 frames 6000-6001) against
+the port's 9288, whose picture it matches. The scene and the depth fade agree on the ground (-3 ... +4 by band). After
+the fade the port's sky is 11-21 darker, which the fog covers later. Then one draw differs: the fog's full-screen
+sprites (T8 0x3000, CLUT 0x37fc, (Cs - Cd) As + Cd, GEQUAL). PCSX2's brighten the picture +21 ... +30, the port's
++5 ... +9.
+- **The port draws what the game gives it.** The port's own vertices, put through the GS's rules (bilinear in
+  sixteenths, As = texel alpha x vertex alpha >> 7, the blend truncated) on its frame before the draw, give the port's
+  change (+7 / +9 / +7 / +4 / +3 / +5 / +6 / +6 against +9 / +9 / +7 / +4 / +3 / +5 / +6 / +5). The same rules give
+  PCSX2's +23 from its own vertices (mean error 0.13). The texture the port binds is PCSX2's, every texel.
+- **The game gives it other sprites.** The cards come from the EE as a GIF packet (a DMA chain from about 0x774500;
+  Asura's draw path 0x252ae0 / 0x254750 writes it), not from a VU1 program. Their size is the same in both (texels per
+  pixel x Z = 7320 both sides). Their placement is not. PCSX2 has five or six cards in a narrow band (Z 277k-442k),
+  each showing the puff's dense middle (U 158-174, V 40-46) at the screen's centre. The port has three to ten, spread
+  from Z 137k to 1.9M, showing more of the puff's edges (V 7-65). Over 9150-9425 the port's summed effective alpha at
+  the centre is 1-19, PCSX2's 24.5 at its two frames. The port's own fog varies with time: none at 8150-8569 and
+  9470-9529, up to 126 (alpha x coverage) at 9000.
+- **On average it is the same.** PCSX2 captured every half second over the whole race (isolated PCSX2, 403 pictures
+  past the start), paired with port captures every 10 frames by their edges (not brightness) within 80 frames of the
+  expected one. In the fog: 134 pairs, port - PCSX2 top +2.3, middle +0.7, bottom -2.4 (sd 9.5). Without fog: 38
+  pairs, +3.6 / -3.1 / -1.2 (sd 9.7). The ground's gap at any one moment swings from -23 to +25. These are where the
+  fog sprites happen to be, and the average is within the pairing's own noise. The darker ground of single pairs
+  (this one, and the 24 pairs above) is the sprites' placement at that moment, not a rule of the GS or a fault of the
+  port that shows on average. Why the placement differs (the game's random draws, its timer, or the EE's floats) is
+  not traced.
 
 ## Stages
 
