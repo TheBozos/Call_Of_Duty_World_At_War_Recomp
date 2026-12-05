@@ -715,6 +715,17 @@ change matches PCSX2's row for row (-5.4 -2.6 6.7 21.8 23.4 21.7 against -7.1 -2
 -8.3 -6.0 3.8 18.5 19.1 17.4), the whole frames about as close (18.81 / 15.06). The GS floors (At x Av) >> 7 as far
 as known, so that is left as it is: an open lead, not a rule.
 
+**The ground after it (2026-12-05, open).** The road at 8050 (80 against 96) was mostly that frame's particles: over 24
+pairs from 7800 to 10300 (each port capture against its nearest PCSX2 picture), port - PCSX2 by thirds of the picture is
++0.5 / -2.2 / -4.3 with the GS alpha blend (+5.4 / +1.8 / -1.4 with the blender's rounding); the pair at 8100 has the
+ground +1.5. The floor is the GS's: PCSX2's depth fade, floor((150 - Cd) x 90 / 128) + Cd, gives every one of the
+sky's 83,258 pixels exactly (rounding: 77%). At the dump's frame the ground matches up to the fade (the road 57 / 60,
+the snow 149 / 149) and parts after it: the particles (T8 at 0x3000, CLUT 0x37fc, no mipmaps: MXL 0) add +27 on the
+road in PCSX2, +12 in the port, but those are other particles at another moment. Not found yet: what makes the
+port's particles weaker over the ground and not over the sky (the sky is Z 0, so their GEQUAL test always passes
+there: the depth test over the ground is the next suspect), and the palette 0x37fc at the dump's draw (the port's,
+read at another moment, is a grey ramp with alpha 0x80 throughout; PCSX2's at 697815 is not).
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
