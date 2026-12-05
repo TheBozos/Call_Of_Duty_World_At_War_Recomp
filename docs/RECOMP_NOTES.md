@@ -786,6 +786,12 @@ too. The sky's own check is below.)
   alpha 90) toward a grey of 143 on both sides. The finished picture's sky is 17 darker at this moment (157 against
   174) because of the fog sprites above and the glow over them. Over the whole race the top third averages +2.3 (fog)
   and +3.6 (no fog), port - PCSX2.
+- **The sun glow is the same.** At 9288 the port's finished picture has a white blob in the upper sky where PCSX2's
+  shows the warm glow at the horizon. It is one frame's sprite: the fog draw's grey card (colour 116, the atlas cell
+  at u 64-128, v 0-64, Z 1.5M) crossing at about 100 pixels a frame. The upper sky's 99th percentile is 197 at 9288
+  and 178-180 at every other even frame of 9280-9300. The horizon's warmth (R - B) stays 12.3-12.7 throughout. Over
+  the 172 pairs of the whole race: warmth 12.8 port, 12.6 PCSX2; horizon brightness 167.1 / 163.9; upper sky 158.2 /
+  156.4. In each stretch (no fog, fog, the end) the warmth differs by 0.4 or less, except 1.3 at the end.
 
 ## Stages
 
