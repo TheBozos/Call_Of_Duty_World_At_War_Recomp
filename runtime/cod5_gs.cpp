@@ -199,23 +199,10 @@ namespace cod5::gs
                 else if (gs.lookupSource)
                 {
                     // The glow's palette lookup reads its luma from another image at the same pixel: the half frame
-                    // copied to kGlowLuma first, pixel for pixel. Then the lookup, then Asura's pattern: its 8-bit pass
-                    // reads the luma back on half of each page's pixels only (rows 0, 1 of every 4: x 0..7 of every 16;
-                    // rows 2, 3: x 4..7 of every 8), the rest index 0 (the curve's 0). Drawn as Cd x As over a 16 x 4
-                    // tile, its alpha 0x80 or 0.
-                    static const auto pattern = [] {
-                        auto t = std::make_shared<bozo::render::Texture>();
-                        t->width = 16;
-                        t->height = 4;
-                        t->rgba.resize(64);
-                        for (uint32_t y = 0; y < 4; ++y)
-                            for (uint32_t x = 0; x < 16; ++x)
-                                t->rgba[y * 16 + x] = (y < 2 ? x < 8 : (x & 7u) >= 4) ? 0x80000000u : 0u;
-                        t->key = 0x636f64356d61736bull; // (a key of its own)
-                        t->asset = true;
-                        t->version = 1;
-                        return std::shared_ptr<const bozo::render::Texture>(t);
-                    }();
+                    // copied to kGlowLuma first, pixel for pixel, then the lookup. On every pixel: PCSX2's per-draw dump
+                    // (software renderer, the GS's memory as it is) reads the 8-bit pages back whole, its result smooth.
+                    // A pattern of half each page's pixels at index 0 (16 x 4, from a simulation) made the glow vertical
+                    // streaks and zigzags, and the bloom over the sky with them (the race to Bastogne).
                     PendingDraw copy = d;
                     copy.texture = nullptr;
                     Material &cm = copy.material;
@@ -229,29 +216,8 @@ namespace cod5::gs
                     cm.gsBlend = false;
                     cm.blend = Material::Blend::Opaque;
                     cm.colourMask = 0xf;
-                    PendingDraw mask = d;
-                    mask.texture = pattern;
-                    Material &mm = mask.material;
-                    mm.imageProcessing = nullptr;
-                    mm.tex0 = pattern->key;
-                    mm.textureFunction = Material::TextureFunction::Decal;
-                    mm.textureAlpha = true;
-                    mm.nearest = true;
-                    mm.clampU = mm.clampV = false;
-                    mm.gsBlend = true;
-                    mm.blendA = 1; // Cd
-                    mm.blendB = 2; // 0
-                    mm.blendC = 0; // As
-                    mm.blendD = 2; // 0
-                    mm.colourMask = 7;
-                    for (Vertex &v : mask.vertices) // (the copy's UVs span the image: in tiles of 16 x 4 pixels)
-                    {
-                        v.u *= static_cast<float>(d.material.targetWidth) / 16.0f;
-                        v.v *= static_cast<float>(d.material.targetHeight) / 4.0f;
-                    }
                     g_pending.push_back(std::move(copy));
                     g_pending.push_back(std::move(d));
-                    g_pending.push_back(std::move(mask));
                 }
                 else
                     g_pending.push_back(std::move(d));
@@ -398,8 +364,7 @@ namespace cod5::gs
                                     unsigned sum = 0;
                                     for (unsigned i = 0; i < 4; ++i)
                                         sum += (gs.texture->rgba[e * 4u + i] >> (8u * k)) & 0xffu;
-                                    p->depthWeights[e * 4u + k] = std::min(1.0f, sum / 4.0f / (k == 3 ? 128.0f : 255.0f));
-                                }
+                                    p->depthWeights[e * 4u + k] = std::min(1.0f, sum / 4.0f / (k == 3 ? 128.0f : 255.0f));                                }
                             lastPalette = gs.texture;
                             lastLookup = p;
                         }
@@ -638,8 +603,7 @@ namespace cod5::gs
                 else
                     gs.skip = true;
             }
-            m.directColour = !tme && !gs.frameScale;
-            if (fge)
+            m.directColour = !tme && !gs.frameScale;            if (fge)
             {
                 m.fog = true;
                 m.fogColour = static_cast<uint32_t>(gs.fogcol & 0xffffffu);

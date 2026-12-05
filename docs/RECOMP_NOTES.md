@@ -547,8 +547,8 @@ registers and vertices of each draw and a simulation of the GS memory in Python)
   palette: the same memory written as PSMCT16 with an 8-pixel shift and read as PSMT8 per page and PSMT8H, which works
   out (checked pixel for pixel against the simulation) to
   `L = min(255, min(255, R x 0x26 / 128 + B x 14 / 128) + G x 0x4c / 128)`, then `curve(L)` (the CLUT at block
-  0x3c00: 0 up to 95, then rising to 255 like a power of 2.4), on half the pixels of each 64 x 32 page in a fixed
-  pattern (the rest 0). Then a pyramid down to 16 x 14 (FBP 0x16c, 0x188, 0x1a4 at FBW 4, 2, 1), each level blurred
+  0x3c00: 0 up to 95, then rising to 255 like a power of 2.4). (The simulation also gave a fixed pattern of half each
+  64 x 32 page's pixels at 0; PCSX2's per-draw dump shows none: see "The sky's vertical bands" below.) Then a pyramid down to 16 x 14 (FBP 0x16c, 0x188, 0x1a4 at FBW 4, 2, 1), each level blurred
   and added back up at half weight, and the result added over the frame x 0x17 (blend 0,2,2,1).
 
 The GS memory trick cannot be drawn with images per FBP, but its result is a plain function of the pixels, and
@@ -559,7 +559,7 @@ the glow (runtime/cod5_gs.cpp, `glowLookup`):
 - the trick's draws (the base's 0x1c pages at another width or format) are left out; at its last one (the pages read
   as PSMT8H into FBP 0x188), the half frame is copied to image 7 (kept for it: a palette source is image 1..7, and the
   lookup reads it at the pixel it draws), the CLUT drawn as a 256 x 1 palette over FBP 0x188 by that copy's luminance
-  (weights 38, 76, 14), then the pattern as Cd x As over a 16 x 4 tile;
+  (weights 38, 76, 14);
 - every other draw of the chain is a plain 32-bit draw: render targets as usual. The chain's FBPs are keyed from its
   base, so the cutscene's (base 0x160) and play's share images; its blurs and resizes sample as TEX1 says (bilinear).
 - The glow vanished after ~11300 frames in a window, never headless: while the game alternates display buffers, a
@@ -648,9 +648,24 @@ Ettelbruck 15.6 / 16.3 -> 7.0 / 8.1 (`docs/pcsx2_haze.png`), the conifer and the
 race to Bastogne 16.0 / 25.0 -> 15.4 / 24.9, the Rhine 10.9 -> 10.6; level 1 and the menus unchanged (mean
 difference 0.01 / 0).
 
-- Still different: faint vertical bands in the port's sky (Bastogne, Ettelbruck), there before this change.
+- Still different: faint vertical bands in the port's sky (Bastogne, Ettelbruck), there before this change (below).
 - PCSX2's render target PNGs have no alpha: `SaveAlpha = true` writes it beside each (`_alpha.png`). A 0x1c00 target
   read as PSMCT32 shows the Z buffer in the colour layout's block order, scrambled: not usable as a depth mask.
+
+**The sky's vertical bands: the glow's mask (2026-12-05).** The race to Bastogne's sky had faint light streaks, a
+sawtooth of about +-2 repeating every 32 pixels; PCSX2's sky has none. Not the sky (its texture decodes as PCSX2's,
+texel for texel, its UVs as the GS's), nor the depth fade (its index flat over the sky). Leaving the end-of-frame adds out
+one by one: most of it went with the glow's add (TBP 0x2d80), the rest with the haze's. The glow's image itself, drawn
+opaque over the frame instead of added, was streaks and zigzags; PCSX2's (the dump's 0x2d80 after its last blur) a
+smooth blur. Its cause was upstream: the luma lookup's result (PCSX2's 0x3100 after the PSMT8H read, and the indices
+it read) is smooth, every pixel read, where the port then zeroed half of each page's pixels in a 16 x 4 pattern
+(from the Python simulation of the GS memory). That pattern is gone: the sky's streaks drop from 0.87 to 0.42 (PCSX2's
+own picture: 0.91, its wires and chimneys) and look as PCSX2's (`docs/pcsx2_glow_mask.png`). The glow is brighter for
+it, nearer the console's (the top of PCSX2's glow image 136 on average, the port's 84 with the pattern, 117 without):
+the race to Bastogne's frame 8050 15.4 -> 17.2 from PCSX2's (the port's picture brighter overall: 112 against 104, 108
+before), 9800 24.9 -> 25.2; Ettelbruck and the Rhine unchanged; level 1's farm 8.0 -> 8.1 (median over 353 pairs with
+`compare.py`, the port's captures cropped to the picture first). Ettelbruck's sky keeps its fine horizontal streaks: they
+are in the sky texture, PCSX2's has them too.
 
 ## Stages
 
