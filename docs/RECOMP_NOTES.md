@@ -704,6 +704,17 @@ approximation (the colour clamps at 0 where Cs < 0.49 / As levels; exact for the
 (`floor` in bytes against a copy of the target) does it exactly, but a copy a batch: the fog's overlapping triangles in
 one batch would read the target before the batch, not each other.
 
+The engine had it already: `Renderer::setGsAlphaArithmetic` (BozoEngine 0.7.22, made for Jade Cocoon 2's dust), the
+source term premultiplied and less 0.499, the blender's one rounding the floor, no clamp, a GPU test. The pin goes to
+0.7.25 (the menus, the cutscene and level 1's farm: 53 captures identical to 0.7.18's) and the port turns it on. The
+race to Bastogne 8050: the sky's patches 173 / 194 against PCSX2's 174 / 193 (182 / 202 before); the mean difference
+20.40 -> 18.77, 9800 16.37 -> 14.34; Ettelbruck and the Rhine within 0.12. Its ground comes out darker than PCSX2's
+(the road 80 against 96, the snow 164 / 176): the engine also floors As, and this fog's As (texture alpha x vertex
+alpha 5) is 3 to 5, so a quarter of a layer can go. With As left fractional (tried in the engine, not kept) the fog's
+change matches PCSX2's row for row (-5.4 -2.6 6.7 21.8 23.4 21.7 against -7.1 -2.5 7.8 19.8 22.2 25.5; the floored
+-8.3 -6.0 3.8 18.5 19.1 17.4), the whole frames about as close (18.81 / 15.06). The GS floors (At x Av) >> 7 as far
+as known, so that is left as it is: an open lead, not a rule.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.

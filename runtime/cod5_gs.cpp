@@ -1909,6 +1909,11 @@ namespace cod5::gs
         r.setEnabled(true);
         r.setPresentsAlone(true); // the window shows the port's frame
         r.setClearColour(0);
+        // The GS's alpha blend in bytes: (Cs - Cd) x As + Cd truncated, as the GS stores it, where the blender rounds to
+        // nearest. The race to Bastogne's fog is dozens of faint layers (vertex alpha 5) over each pixel: rounded, each
+        // added half a level, and the sky came out brighter than PCSX2's (+16 against +12 over it, the glow after
+        // building on it).
+        r.setGsAlphaArithmetic(true);
         r.beginFrame(screen());
         g_open = true;
         registry.registerFunction(0x259618, endFrame); // Asura's end of frame (a literal: tools/cod5_overrides_list.py reads it)
