@@ -236,7 +236,9 @@ namespace cod5::menu
                 const size_t n = d.vertices.size();
                 if (!d.material.textured)
                 {
-                    if (n == 6)
+                    // (one quad, or up to four in one draw: the pause menu's Video Options draws its bar as four, the
+                    // last of them the whole strip)
+                    if (n >= 6 && n <= 24 && n % 6 == 0)
                     {
                         const Quad q = faceOf(d);
                         const float h = q.y1 - q.y0, w = q.x1 - q.x0;
@@ -986,16 +988,28 @@ namespace cod5::menu
             if (q.y0 >= lastRow.y0 - 4 && q.y1 <= lastRow.y1 + 4)
                 st.bullet = &draws[b];
         }
+        // The bar is its draw's last quad (the pause menu's Video Options draws three black pieces of the page before it
+        // in the same draw): only that quad is copied to the port's row, and only it is taken away.
+        Draw barQuad;
         if (bar)
-            st.bar = &draws[bar->draw];
+        {
+            barQuad = draws[bar->draw];
+            barQuad.vertices.erase(barQuad.vertices.begin(), barQuad.vertices.end() - 6);
+            st.bar = &barQuad;
+        }
         const float pitch = rows.size() >= 2 ? rows[rows.size() - 1]->y0 - rows[rows.size() - 2]->y0 : 25.0f;
         float rowPitch = std::clamp(pitch, 20.0f, 45.0f);
-        // (rows that would reach the footer, about 350, are drawn closer: Video Options' nine under Display Mode)
+        // (rows that would reach the footer are drawn closer: Video Options' nine under Display Mode. The footer's Back /
+        // Select is at 378 in the front end, 346 in the pause menu, where the last row ran into it.)
         if (!centred && !ownPageMode(ui.mode))
         {
+            float limit = 345.0f;
+            for (const Line &l : seen.lines)
+                if ((l.key == "Back" || l.key == "Select") && l.y0 > lastRow.y1)
+                    limit = std::min(limit, l.y0 - (lastRow.y1 - lastRow.y0) - 12.0f);
             const size_t count = entries(page).size();
-            if (count > 0 && lastRow.y0 + rowPitch * static_cast<float>(count) > 345.0f)
-                rowPitch = std::max(20.0f, (345.0f - lastRow.y0) / static_cast<float>(count));
+            if (count > 0 && lastRow.y0 + rowPitch * static_cast<float>(count) > limit)
+                rowPitch = std::max(20.0f, (limit - lastRow.y0) / static_cast<float>(count));
         }
         uint32_t grey = 0x80383838u;
         for (size_t k = 0; k < rows.size(); ++k)
@@ -1010,8 +1024,14 @@ namespace cod5::menu
 
         // Where the port's rows go: under the game's, or (its own page) in the game's rows' place.
         float y = ownPage ? rows.front()->y0 : lastRow.y0 + rowPitch;
-        if (focus && bar)
-            drop[bar->draw] = true; // the game's highlight moves to the port's row
+        if (focus && bar) // the game's highlight moves to the port's row
+        {
+            std::vector<Vertex> &v = draws[bar->draw].vertices;
+            if (v.size() > 6)
+                v.resize(v.size() - 6);
+            else
+                drop[bar->draw] = true;
+        }
         if (focus && selected >= 0)
             for (const size_t i : rows[selected]->draws)
                 for (Vertex &v : draws[i].vertices)
