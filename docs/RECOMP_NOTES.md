@@ -613,7 +613,7 @@ entries by window depth, depthScale 2^24 / 1024, each entry the mean of 4 palett
 
 The same fade was missing from the other two levels (`docs/pcsx2_depth_fade.png`: PCSX2, the port before, after):
 the Rhine's cooler, bluish look was the fade, not the grade (15.0 -> 10.9, now close); Ettelbruck 17.7 / 18.3 ->
-15.6 / 16.3, its far tree still hazier than PCSX2's (the horizon haze, still to look into).
+15.6 / 16.3, its far tree still hazier than PCSX2's (the horizon haze: below).
 
 - How it was found: PCSX2's GS dump of one frame in play. In an isolated PCSX2 data folder: `[EmuCore/GS]
   Renderer = 13` (software), `DumpGSData`, `SaveRT`, `SaveTexture`, `SaveInfo = true`, `SaveFrameStart` = the frame (it
@@ -624,6 +624,33 @@ the Rhine's cooler, bluish look was the fade, not the grade (15.0 -> 10.9, now c
 - Ruled out on the way: the GIF order (PATH3 against the sky's XGKICK), the palette's timing, closing batches at
   uploads. A PINE save state (MsgSaveState, 9) holds GS memory too (GS.bin, offset 509 in version 9; frame buffers
   only with the software renderer), but shows no order.
+
+**The Ettelbruck haze: half a pixel (2026-12-05).** The same dump in Ettelbruck (frame 7200, read ~6510, in play) shows
+the horizon haze chain at the end of the frame, after the bloom:
+
+1. FBP 0x180 (256 wide, 448 lines) filled grey 128 with alpha 0x80; the Z buffer's alpha byte (FBP 0xe0 as a frame,
+   FBMSK 0x00ffffff) cleared to 0;
+2. the band: a gradient, alpha 0 at the top to 255 at line 223, at z 16 GEQUAL, so only the sky takes it (PCSX2's
+   `SaveAlpha` image of the draw: sky only, the near conifer, the house and the far trees all left out);
+3. that alpha copied into 0x180 at half size (u 1..65 per 32 pixels, v 1..449), then halved six times, each level
+   to a corner of 0x180 (128 x 112 at line 224, 64 x 56 at the top, ... down to 2 x 2);
+4. after each level is made, the one before it is added to the frame, modulated by the vertex colour and weighted by
+   its alpha, (Cs - 0) x As + Cd: in Ettelbruck 18, 18, 19 on six levels and 54, 54, 57 on the last (the 2 x 2 level,
+   sampled at one point: the frame's mean haze, over everything).
+
+The port draws the same chain, draw for draw (the band's depth test, drawn visibly, marks the sky only, as PCSX2's),
+but added far more: +18..23 on the conifer where PCSX2 adds +6, about +70 in the sky against +40. The GS samples a
+sprite's pixel at its corner (u = U0 + x du, then -0.5 for bilinear), the GPU at its centre (x + 0.5): with du 2 the
+port read one texel further on, so each level's last row and column came from outside it, the fill's alpha 0x80
+around it. The small levels came out near full, and the 54 of the last one went over the whole frame. Sprites that
+read a target bilinear (`fromFrame`, not nearest, UVs in texels) now have their UVs moved back half a pixel's step.
+Ettelbruck 15.6 / 16.3 -> 7.0 / 8.1 (`docs/pcsx2_haze.png`), the conifer and the far trees as clear as PCSX2's; the
+race to Bastogne 16.0 / 25.0 -> 15.4 / 24.9, the Rhine 10.9 -> 10.6; level 1 and the menus unchanged (mean
+difference 0.01 / 0).
+
+- Still different: faint vertical bands in the port's sky (Bastogne, Ettelbruck), there before this change.
+- PCSX2's render target PNGs have no alpha: `SaveAlpha = true` writes it beside each (`_alpha.png`). A 0x1c00 target
+  read as PSMCT32 shows the Z buffer in the colour layout's block order, scrambled: not usable as a depth mask.
 
 ## Stages
 

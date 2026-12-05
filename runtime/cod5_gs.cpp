@@ -811,7 +811,19 @@ namespace cod5::gs
                 {
                     if (!adc)
                     {
-                        const GsVertex &a = gs.queue[0], &b = gs.queue[1];
+                        GsVertex a = gs.queue[0], b = gs.queue[1];
+                        // The GS samples a sprite's pixel at its corner (u = U0 + x du), the GPU at its centre (x + 0.5): in
+                        // the end of frame's image passes, a target read bilinear (each a 2:1 resize, du 2), the GPU read
+                        // a texel further on, past each level's last row and column into the fill around it (alpha 0x80):
+                        // the horizon haze's small levels came out near full and hazed the whole frame (Ettelbruck's near
+                        // trees). The UVs moved back half a pixel's step, as the GS reads them.
+                        if (gs.material.fromFrame && gs.material.source && !gs.material.nearest && ((attributes() >> 8) & 1) &&
+                            b.x != a.x && b.y != a.y)
+                        {
+                            const float du = (b.u - a.u) / (b.x - a.x), dv = (b.v - a.v) / (b.y - a.y);
+                            a.u -= 0.5f * du; b.u -= 0.5f * du;
+                            a.v -= 0.5f * dv; b.v -= 0.5f * dv;
+                        }
                         GsVertex tl = a, tr = a, bl = a, br = b;
                         tr.x = b.x; tr.s = b.s; tr.u = b.u;
                         bl.y = b.y; bl.t = b.t; bl.v = b.v;
