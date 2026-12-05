@@ -258,7 +258,8 @@ skipped):
   PSMZ16, draws it into the display buffer as PSMCT16 (FBMSK 0x3fff, sprites in 8-pixel columns) to put depth bytes in
   the frame's alpha, then reads the frame as PSMT8H through a CLUT, at vertex alpha 0x20. The port drew the 16-bit
   pass as colour: black in G and B, only R left. This is a trick of the GS's memory layout, like the glow's trick
-  pages, so both passes are now left out. The fade is lost (at most a quarter of the CLUT's colour, by depth).
+  pages, so both passes were left out. The lookup is now drawn by depth (the Bastogne sky, below); the 16-bit pass
+  stays out.
 - Checked: the level loads and plays from the landing craft. Pushing the stick takes the player on with the M1
   Garand (HUD, compass), the explosions and smoke draw, and a plane flies over. `level2.state` (frame 16490, the boat
   at the beach) is kept outside the repository with the others.
@@ -591,23 +592,38 @@ first minutes of play with the player standing still; `compare.py` paired the pi
   greyer foliage); PCSX2's is warmer and greener with more contrast, so the grade's 45% desaturation is likely too
   strong or reads the wrong channel.
 
-All three point at the end of frame's post effects (haze, grade) or the sky's texture rather than the scene's draws. Not
-fixed yet. The Bastogne sky, looked into first (2026-12-05):
+All three point at the end of frame's post effects (haze, grade, fog) rather than the scene's draws.
 
-- The sky is one draw at the start of each frame: 36 vertices, a 256 x 256 PSMT8 at block 0x3000 (TEX0
-  2006ff8621313000: CBP 0x37fc, CT32, CSM1, CLD 1), modulated by 0x4e, TEX1 nearest. Its v runs 0.34 at the top of
-  the screen to 0.5 at the horizon, as the texture's own horizon line is placed. Block 0x3000 is also the haze chain's
-  FBP 0x180 and the streaming area the game uploads each object's texture into.
-- In the port's GS order, the palette (0x37fc) and the texels (0x3000, 128 x 128 CT32) are uploaded just before the
-  sky draws, and the next object's 4-bit texture goes over 0x3000 after it. Closing the open batch at each upload, and
-  copying the palette at the TEX0 write instead of at the decode, change nothing in that frame.
-- PCSX2's sky has no texel structure at all (contrast-stretched: smooth, where the port's shows its x6 nearest blocks).
-  The console draws something near uniform there, not this texture as the port decodes it. The texture alone set to
-  palette entry 0 gives a dark navy sky, not PCSX2's pale one, so the end of frame does not lighten a dark sky that far.
-- Ground truth from PCSX2: a save state through PINE (MsgSaveState, 9) holds GS.bin, its 4 MB of GS memory last
-  (offset 509 in version 9); with the software renderer (Renderer = 13) the frame buffers are in it too. Its palettes
-  at 0x37fc / 0x3ffc are not the port's at the sky's decode. Next: record the GIF stream order in PCSX2 around the sky
-  (when PATH3 lands against the sky's XGKICK), which the save state cannot show.
+**The Bastogne sky: the depth fade, drawn (2026-12-05).** The sky is one draw at the start of each frame (36
+vertices, a 256 x 256 PSMT8 at block 0x3000, TEX0 2006ff8621313000: CBP 0x37fc, CT32, CLD 1; TEX1 nearest, x6), and
+the console draws it exactly as the port does: brown-orange and blocky. PCSX2's per-draw dump (below) shows the same
+texture, palette and UVs, and the same picture after that draw. What greys it is Asura's depth fade at the end of the
+frame, which the port left out (the red stripes, above):
+
+1. the Z buffer (ZBP 0xe0, PSMZ24) read as PSMZ16 and drawn into the display buffer as PSMCT16, FBMSK 0x3fff, in
+   8-pixel sprite columns: the Z's bits 8..15 land in the frame's alpha (0 at the sky, about 210 near the camera);
+2. the frame read as PSMT8H (its alpha) through a 256-entry CLUT at 0x3000 (uploaded just before), decal, blended
+   (Cs - Cd) x As + Cd, ZTST GEQUAL at z 65535 (so nothing nearer than Z 0x10000, where the byte would wrap). In the
+   race to Bastogne the CLUT is a flat grey 150 whose alpha is the fog's strength by depth.
+
+The port now draws step 2 as the renderer's depth lookup (`ImageProcessing::depthLookup` + `depthColours`: 64 RGBA
+entries by window depth, depthScale 2^24 / 1024, each entry the mean of 4 palette entries), keeping the frame's alpha
+(AFAIL RGB_ONLY); step 1 stays out. The sky goes pale grey with the warm band at the horizon only, as in PCSX2
+(median difference to PCSX2's picture 20.4 -> 16.0 on the matched pair at the checkpoint).
+
+The same fade was missing from the other two levels (`docs/pcsx2_depth_fade.png`: PCSX2, the port before, after):
+the Rhine's cooler, bluish look was the fade, not the grade (15.0 -> 10.9, now close); Ettelbruck 17.7 / 18.3 ->
+15.6 / 16.3, its far tree still hazier than PCSX2's (the horizon haze, still to look into).
+
+- How it was found: PCSX2's GS dump of one frame in play. In an isolated PCSX2 data folder: `[EmuCore/GS]
+  Renderer = 13` (software), `DumpGSData`, `SaveRT`, `SaveTexture`, `SaveInfo = true`, `SaveFrameStart` = the frame (it
+  counts about 30 a second from boot: 5100 is in the tank, 4500 still the loading logo), `SaveFrameCount = 1`,
+  `SaveDrawCount` large, `SWDumpDirectory`. Each draw gives its registers (`_context.txt`), vertices, uploads, the
+  texture and palette as sampled, and the target before and after. The dump stops at the vsync, so the frame shown is
+  the previous buffer's, whose end-of-frame passes are in the first part of the dump.
+- Ruled out on the way: the GIF order (PATH3 against the sky's XGKICK), the palette's timing, closing batches at
+  uploads. A PINE save state (MsgSaveState, 9) holds GS memory too (GS.bin, offset 509 in version 9; frame buffers
+  only with the software renderer), but shows no order.
 
 ## Stages
 

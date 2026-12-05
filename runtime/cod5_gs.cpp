@@ -81,6 +81,7 @@ namespace cod5::gs
             // The batch is the colour grade's palette lookup (gradeLookup): one full-frame draw, the frame so far copied
             // to kGlowLuma before it.
             bool grade = false;
+            bool depthFade = false; // the depth fade's lookup (openBatch)
             // The batch scales the frame so far (Cd x As / Cd x FIX with a factor above 1): drawn as the frame sampled and
             // modulated (0 when not).
             uint32_t frameScale = 0;
@@ -349,6 +350,7 @@ namespace cod5::gs
             gs.uvScale[0] = gs.uvScale[1] = 1.0f;
             gs.lookupSource = 0;
             gs.grade = false;
+            gs.depthFade = false;
             if (const uint64_t f = gs.frame[c]; distanceBlur(static_cast<uint32_t>(f & 0x1ffu), static_cast<uint32_t>(f >> 16) & 0x3fu,
                                                              static_cast<uint32_t>(f >> 24) & 0x3fu))
                 g_glowBase = static_cast<uint32_t>(f & 0x1ffu); // (the end-of-frame chain's base: its first draw)
@@ -373,7 +375,43 @@ namespace cod5::gs
                 gs.uvScale[0] = gs.uvScale[1] = 1.0f;
                 bool sampled = false;
                 if ((tbp == 0 || tbp == 0x70u * 32u) && ((tex0 >> 20) & 0x3fu) == 0x1bu)
-                    gs.skip = true; // (the depth fade's lookup: a display buffer's alpha read as PSMT8H; see below)
+                {
+                    // The depth fade's lookup: the display buffer's alpha read as PSMT8H through the CLUT, decal, blended
+                    // (Cs - Cd) x As + Cd over the frame. That alpha is the Z buffer's bits 8..15, put there by the 16-bit
+                    // pass left out below: the index is the pixel's Z / 256 (0 at the sky). Drawn as the renderer's depth
+                    // lookup, 64 entries of Z / 1024 (each the mean of its 4 palette entries). The fog that greys the far
+                    // scene and the sky (the race to Bastogne: the sky's own texture is brown and blocky on the console too).
+                    gs.texture = cod5::tex::paletteRow(tex0);
+                    if (gs.texture)
+                    {
+                        static std::shared_ptr<const bozo::render::Texture> lastPalette;
+                        static std::shared_ptr<const Material::ImageProcessing> lastLookup;
+                        if (gs.texture != lastPalette)
+                        {
+                            auto p = std::make_shared<Material::ImageProcessing>();
+                            p->depthLookup = true;
+                            p->depthColours = true;
+                            p->depthScale = 16777215.0f / 1024.0f;
+                            for (unsigned e = 0; e < 64; ++e)
+                                for (unsigned k = 0; k < 4; ++k)
+                                {
+                                    unsigned sum = 0;
+                                    for (unsigned i = 0; i < 4; ++i)
+                                        sum += (gs.texture->rgba[e * 4u + i] >> (8u * k)) & 0xffu;
+                                    p->depthWeights[e * 4u + k] = std::min(1.0f, sum / 4.0f / (k == 3 ? 128.0f : 255.0f));
+                                }
+                            lastPalette = gs.texture;
+                            lastLookup = p;
+                        }
+                        m.imageProcessing = lastLookup;
+                        m.textureFunction = Material::TextureFunction::Decal;
+                        m.textureAlpha = true;
+                        m.nearest = true;
+                        gs.depthFade = true;
+                    }
+                    else
+                        gs.skip = true;
+                }
                 else if (tbp == 0 || tbp == 0x70u * 32u)
                 {
                     const bozo::render::Screen sc = screen();
@@ -445,7 +483,7 @@ namespace cod5::gs
                     // them, TEX1 MMAG bilinear)
                     m.nearest = !((glowChain(tbp / 32u) || glowChain(static_cast<uint32_t>(gs.frame[c] & 0x1ffu))) &&
                                   ((gs.tex1[c] >> 5) & 1u) != 0);
-                else if (gs.lookupSource || gs.grade)
+                else if (gs.lookupSource || gs.grade || gs.depthFade)
                     m.nearest = true;
                 else
                 {
@@ -535,6 +573,8 @@ namespace cod5::gs
             for (int k = 0; k < 4; ++k)
                 if (((fbmsk >> (8 * k)) & 0xffu) != 0xffu)
                     m.colourMask |= 1u << k;
+            if (gs.depthFade)
+                m.colourMask &= 7u; // (AFAIL RGB_ONLY under ATST NEVER: the frame's alpha kept)
             if (m.colourMask == 0 && !m.depthWrite)
                 gs.skip = true;
             // Asura draws its frame into FBP 0 or 0x70 (512 wide; Flip shows it). Its other buffers in a level (three 128-wide
