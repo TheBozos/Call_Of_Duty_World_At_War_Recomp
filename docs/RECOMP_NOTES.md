@@ -883,8 +883,8 @@ Quit Game after Quit To Menu), and the window's video settings under Video Optio
 Every screen from boot to play takes the mouse as well as the pad (`runtime/cod5_menu.cpp`, the end).
 
 - **The cursor is free while a menu can have it**: the front end (no level's view, 0x5980c0 = 0) and a level's paused
-  or cutscene frames (the player's control off, 0x4d8f38 != 0). The engine's `DevicePad::holdMouse` (BozoEngine after
-  0.7.27) then stops capturing the cursor and keeps the mouse's buttons, motion and wheel from the game's bindings: a
+  or cutscene frames (the player's control off, 0x4d8f38 != 0). The engine's `DevicePad::holdMouse` (BozoEngine 0.7.29)
+  then stops capturing the cursor and keeps the mouse's buttons, motion and wheel from the game's bindings: a
   click in a menu is never R1. In play the window captures it again (input.ini's `capture`).
 - **The window to the frame**: an SDL event watch on the window's thread maps the cursor from the window to the frame
   (512 x 448) through the letterbox (4:3, or 16:9 in widescreen), and in the front end in widescreen back through the
