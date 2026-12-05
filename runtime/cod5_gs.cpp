@@ -711,6 +711,24 @@ namespace cod5::gs
             ++g_gs.triangles;
         }
 
+        // A line, one pixel wide: a quad from a to b, its major axis covering both end pixels, its other a pixel. Asura's
+        // end-of-frame blur pyramid clears each level's border with black line strips before the next reads it bilinear and
+        // clamped: left out, the bright sky at the edges spread through every level (the race to Bastogne's glow bright at
+        // the top and grey over the dark scene, the frame too bright).
+        void line(const GsVertex &a, const GsVertex &b)
+        {
+            const bool xMajor = std::fabs(b.x - a.x) >= std::fabs(b.y - a.y);
+            GsVertex p = a, q = b;
+            if ((xMajor ? q.x < p.x : q.y < p.y))
+                std::swap(p, q);
+            (xMajor ? q.x : q.y) += 1.0f;
+            GsVertex p2 = p, q2 = q;
+            (xMajor ? p2.y : p2.x) += 1.0f;
+            (xMajor ? q2.y : q2.x) += 1.0f;
+            triangle(p, q, p2);
+            triangle(q, q2, p2);
+        }
+
         // A vertex kick (XYZ2 / XYZF2; adc: XYZ3 / XYZF3, queued with no draw): the primitive assembled as the GS does.
         void kickVertex(uint32_t x, uint32_t y, uint32_t z, uint32_t fog, bool adc)
         {
@@ -800,7 +818,28 @@ namespace cod5::gs
                     gs.queued = 0;
                 }
                 break;
-            default: // points and lines: not drawn yet
+            case 1: // line
+            case 2: // line strip
+                if ((gs.prim & 7u) == 2 && gs.queued == 2)
+                {
+                    gs.queue[0] = gs.queue[1];
+                    gs.queued = 1;
+                }
+                gs.queue[gs.queued++] = v;
+                if (gs.queued == 2)
+                {
+                    if (!adc)
+                    {
+                        GsVertex a = gs.queue[0];
+                        if (flat)
+                            a.rgba = v.rgba;
+                        line(a, v);
+                    }
+                    if ((gs.prim & 7u) == 1)
+                        gs.queued = 0;
+                }
+                break;
+            default: // points: not drawn yet
                 gs.queued = 0;
                 break;
             }

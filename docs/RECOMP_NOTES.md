@@ -667,6 +667,26 @@ before), 9800 24.9 -> 25.2; Ettelbruck and the Rhine unchanged; level 1's farm 8
 `compare.py`, the port's captures cropped to the picture first). Ettelbruck's sky keeps its fine horizontal streaks: they
 are in the sky texture, PCSX2's has them too.
 
+**The race to Bastogne's brightness: the glow's border lines (2026-12-05).** The port's race to Bastogne looked
+brighter than PCSX2's (frame means 110.6 against 102.1 at 8050, 163.7 against 145.7 at 9800); Ettelbruck, the Rhine
+and level 1 within 2. Part of that was the comparison: matched by picture, 9800 is PCSX2's t02160 (152.6), not t02250,
+and over ten Bastogne pairs the gap goes both ways (-12 to +17) with the smoke, drawn in other places on each run. At
+the frame that does match the dump (the port's 8300, PCSX2's dump frame 5100) the stages agree: the frame 122.7 in
+both, the depth fade +21.4 against +22.3, the glow +17.6 / +15.2, the haze +2.4 / +1.3 (each add left out in turn in
+the port). The glow's lookup is the console's: PCSX2's index (0x2a00's blue after the FIX passes) is R x 37.9 + G x
+76.3 + B x 13.9 in 128ths of the half frame, the port's 38, 76, 14, its lookup within 0.4.
+
+What was missing comes after it. The blur pyramid (0x3100 -> 0x3480 -> ... at half size each, x 2 each, two blurs
+of 1.33 texels, then added into 0x2d80 at x 0.5) clears each level's border to black with a LINESTRIP before the next
+level reads it (bilinear, REGION_CLAMP to the level: the blurs read 1.8 texels past the edge); the half frame gets its
+left and top edges. The port did not draw lines at all, so the sky at the image's edges spread through every level:
+the glow image's top rows 175 against PCSX2's 123, grey over the dark scene. Lines are drawn now, one pixel wide,
+covering both end pixels. The glow image 119.6 -> 113.0 (PCSX2 105.7; the scenes differ: the pyramid's gain, the glow's
+mean over its lookup's, 7.6 in the port, 8.3 in PCSX2); level 1's grey band down the right edge in its cutscenes is gone
+(`docs/pcsx2_glow_lines.png`). The frames: Bastogne 8050 20.8 -> 20.4 from PCSX2, 9800 17.6 -> 16.4, Ettelbruck and
+the Rhine unchanged, the menus identical. Still: the sky's smoke-free patches at 8050 are 7 to 10 above PCSX2's
+(the snow and the tanks within 2), not traced.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.
