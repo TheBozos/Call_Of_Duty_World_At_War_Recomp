@@ -726,6 +726,33 @@ port's particles weaker over the ground and not over the sky (the sky is Z 0, so
 there: the depth test over the ground is the next suspect), and the palette 0x37fc at the dump's draw (the port's,
 read at another moment, is a grey ramp with alpha 0x80 throughout; PCSX2's at 697815 is not).
 
+**What it is not, and two GS rules added (2026-12-05, still open).** With a new dump (`gsdump3`, its frame closest
+to the port's 8300):
+- **The particles' texture.** Block 0x3000 holds two 512 x 512 atlases in turn within a frame (CLUT 0x37fc each:
+  PCSX2's draws 733299-302 read one, 733381-388 the other). The port decodes both. Its indices and palette at those
+  draws are byte for byte PCSX2's. (The grey ramp above was the opening frames' palette.)
+- **The depth fade.** PCSX2's index is exactly (Z >> 8) & 255, the palette's alpha 90 to index 12, then 87, 79, 73
+  ... 5 at 63. The port's lookup (64 entries of Z / 1024, each the mean of 4) on PCSX2's own inputs: mean +0.015.
+- **The fog's depth test.** The fog layers (T8 0x3000, GEQUAL, no Z write) pass over the ground in both. Rasterised
+  from the logged vertices around 8300, the port's layers per band of the picture are 10.8 ... 4.3 ... 7.2 from top to
+  bottom. PCSX2's at its dump: 11.7 ... 5.2 ... 8.3.
+- **What is left.** The 24 pairs swing by up to 16 levels each way (the smoke elsewhere in each). The bottom third
+  averages -4.1, -3.3 over the 11 best-matched pairs. Every stage checked agrees with PCSX2 at the moments compared.
+  The next step is a pair at the same moment: a PCSX2 dump at a picture a port capture matches closely, then the
+  frame's draws compared one by one.
+
+Two of the GS's rules the port lacked, added on the way:
+- **Mip levels.** TEX1 (MXL, MMIN, the LOD from Q: -log2 Q x 2^L + K) and the game's own levels from MIPTBP1/2.
+  MTBA sets levels 1-3's bases at the TEX0 write, each right after the one before, half its buffer width (as PCSX2).
+  `fromTex0(tex0, levels, miptbp1, miptbp2)` decodes each level as a texture of its own and gives them as
+  `Texture::levels`, and `Renderer::mipmapOf` the material's mip settings. The race to Bastogne's ground is MXL 3,
+  LINEAR_MIPMAP_NEAREST, K -4.94: levels 1-3 from the middle distance on. The levels are the game's downscales, so the
+  brightness hardly moves (Bastogne +0.03 / +0.21, Ettelbruck +0.01, the Rhine +0.01, level 1 0.00). The far snow,
+  roofs and road shimmer less (1-2 % of pixels). The menus are identical. Runs are 0-6 % longer.
+- **XYZ2's Z clamped.** Its Z is 32 bits; past the Z buffer's format (Z24 0xffffff, Z16 0xffff) it is clamped to the
+  format's largest, as PCSX2 does, where the engine kept 24 bits. Bastogne's nearest smoke quads come over 24 bits (a
+  dozen vertices in 20,000); no measurable change.
+
 ## Stages
 
 1. Extract the disc (`scripts/extract_iso.sh`), check the executable. Done.

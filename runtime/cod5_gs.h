@@ -15,6 +15,9 @@
 namespace cod5::tex
 {
     std::shared_ptr<const bozo::render::Texture> fromTex0(uint64_t tex0);
+    // The same with its mip levels 1..levels (Texture::levels) read where MIPTBP1 (1-3) and MIPTBP2 (4-6) put them: fewer
+    // when a level was never written.
+    std::shared_ptr<const bozo::render::Texture> fromTex0(uint64_t tex0, uint32_t levels, uint64_t miptbp1, uint64_t miptbp2);
     // The 256 colours an 8-bit TEX0's palette holds as a 256 x 1 texture (entry i at x = i): a palette lookup's table.
     std::shared_ptr<const bozo::render::Texture> paletteRow(uint64_t tex0);
     void upload(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, const uint8_t *texels, size_t bytes);

@@ -651,6 +651,57 @@ namespace cod5::tex
         return r.texture;
     }
 
+    std::shared_ptr<const bozo::render::Texture> fromTex0(uint64_t tex0, uint32_t levels, uint64_t miptbp1, uint64_t miptbp2)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        const std::shared_ptr<const bozo::render::Texture> base = fromTex0(tex0);
+        if (!base || !levels)
+            return base;
+        // Each level as a texture of its own (TEX0 with the level's TBP, TBW and halved size), so each is decoded and kept
+        // as level 0 textures are; the picture with its levels is made again when one of them is.
+        std::shared_ptr<const bozo::render::Texture> level[7];
+        uint64_t key = bozo::hash::xxh64(&base->version, sizeof base->version, base->key);
+        uint32_t n = 0;
+        const uint32_t tw = static_cast<uint32_t>(tex0 >> 26 & 0xfu), th = static_cast<uint32_t>(tex0 >> 30 & 0xfu);
+        for (uint32_t i = 1; i <= std::min(levels, 6u); ++i)
+        {
+            const uint64_t at = (i <= 3 ? miptbp1 : miptbp2) >> (20 * ((i - 1) % 3));
+            const uint64_t levelTex0 = (tex0 & ~(0xfffffull | 0xffull << 26)) | (at & 0xfffffull) |
+                                       static_cast<uint64_t>(tw > i ? tw - i : 0u) << 26 |
+                                       static_cast<uint64_t>(th > i ? th - i : 0u) << 30;
+            level[i] = fromTex0(levelTex0 & 0x1fffffffffffffffull); // (no CLUT load)
+            if (!level[i] || level[i]->width != std::max(1u, base->width >> i) ||
+                level[i]->height != std::max(1u, base->height >> i))
+                break;
+            key = bozo::hash::xxh64(&level[i]->version, sizeof level[i]->version, key ^ level[i]->key);
+            n = i;
+        }
+        if (!n)
+            return base;
+        // The latest picture of each texture with its levels (by TEX0 and the levels' places), as the level 0 cache keeps.
+        struct WithLevels
+        {
+            uint64_t key = 0;
+            std::shared_ptr<bozo::render::Texture> texture;
+        };
+        static std::unordered_map<uint64_t, WithLevels> withLevels;
+        const uint64_t place[4] = {tex0 & 0x1fffffffffffffffull, miptbp1, miptbp2, levels};
+        const uint64_t slotKey = bozo::hash::xxh64(place, sizeof place, 0x6d6970ull);
+        if (const auto known = withLevels.find(slotKey); known != withLevels.end() && known->second.key == key)
+            return known->second.texture;
+        auto t = std::make_shared<bozo::render::Texture>(*base);
+        t->levels.clear();
+        for (uint32_t i = 1; i <= n; ++i)
+            t->levels.push_back(level[i]->rgba);
+        t->key = key ^ 0x6d69704c76ull;
+        static uint64_t version = 0;
+        t->version = ++version | 1ull << 62; // (apart from the level 0 textures' versions)
+        if (withLevels.size() >= 2048)
+            withLevels.clear();
+        withLevels[slotKey] = WithLevels{key, t};
+        return t;
+    }
+
     namespace
     {
     std::shared_ptr<const bozo::render::Texture> decode(uint64_t tex0)

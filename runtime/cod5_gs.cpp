@@ -63,6 +63,7 @@ namespace cod5::gs
         {
             uint64_t prim = 0;
             uint64_t tex0[2] = {}, tex1[2] = {}, clamp[2] = {}, alpha[2] = {}, test[2] = {}, zbuf[2] = {}, frame[2] = {};
+            uint64_t miptbp1[2] = {}, miptbp2[2] = {}; // the mip levels' TBP / TBW: levels 1-3, 4-6
             uint64_t xyoffset[2] = {static_cast<uint64_t>(1728 * 16) | static_cast<uint64_t>(1824 * 16) << 32,
                                     static_cast<uint64_t>(1728 * 16) | static_cast<uint64_t>(1824 * 16) << 32};
             uint64_t scissor[2] = {0x01bf0000027f0000ull, 0x01bf0000027f0000ull};
@@ -99,7 +100,7 @@ namespace cod5::gs
             uint32_t uv = 0, fog = 0xff;
             GsVertex queue[3];
             int queued = 0;
-            uint64_t batchKey[11] = {};
+            uint64_t batchKey[13] = {};
             bool batchOpen = false, skip = false;
             Material material;
             std::shared_ptr<const bozo::render::Texture> texture;
@@ -304,12 +305,12 @@ namespace cod5::gs
             Gs &gs = g_gs;
             const int c = context();
             const uint64_t attr = attributes();
-            const uint64_t key[11] = {attr & 0x7f8, gs.tex0[c], gs.tex1[c], gs.clamp[c], gs.alpha[c], gs.test[c], gs.zbuf[c],
-                                      gs.fogcol, gs.frame[c], gs.scissor[c], gs.xyoffset[c]};
-            if (gs.batchOpen && std::equal(key, key + 11, gs.batchKey))
+            const uint64_t key[13] = {attr & 0x7f8, gs.tex0[c], gs.tex1[c], gs.clamp[c], gs.alpha[c], gs.test[c], gs.zbuf[c],
+                                      gs.fogcol, gs.frame[c], gs.scissor[c], gs.xyoffset[c], gs.miptbp1[c], gs.miptbp2[c]};
+            if (gs.batchOpen && std::equal(key, key + 13, gs.batchKey))
                 return;
             flush();
-            std::copy(key, key + 11, gs.batchKey);
+            std::copy(key, key + 13, gs.batchKey);
             gs.batchOpen = true;
             gs.skip = false;
             gs.zPass = false;
@@ -452,7 +453,14 @@ namespace cod5::gs
                     m.nearest = true;
                 else
                 {
-                    gs.texture = cod5::tex::fromTex0(tex0);
+                    // TEX1's mip levels (MXL, MMIN, the LOD from Q, L and K) with the game's own levels from MIPTBP: the
+                    // distance reads its smaller levels (the race to Bastogne: TEX1 MXL 3, LINEAR_MIPMAP_NEAREST, K -4.94 on
+                    // the ground, levels 1-3 from the middle distance on).
+                    m.mipmap = bozo::render::mipmapOf(gs.tex1[c]);
+                    gs.texture = m.mipmap.levels ? cod5::tex::fromTex0(tex0, m.mipmap.levels, gs.miptbp1[c], gs.miptbp2[c])
+                                                 : cod5::tex::fromTex0(tex0);
+                    if (gs.texture)
+                        m.mipmap.levels = static_cast<uint8_t>(std::min<size_t>(m.mipmap.levels, gs.texture->levels.size()));
                     if (!gs.texture)
                     {
                         ++gs.missingTextures;
@@ -736,6 +744,11 @@ namespace cod5::gs
             if (g_debugPacket)
                 std::printf("[cod5:gscall] vertex %.1f %.1f z %u adc %d prim %llx queued %u%s", x / 16.0, y / 16.0, z, adc,
                             (unsigned long long)gs.prim, gs.queued, "\n");
+            // XYZ2's Z is 32 bits: past the Z buffer's format (Z24: 0xffffff, Z16: 0xffff) the GS clamps it to the format's
+            // largest, the nearest Z, as PCSX2 does (its zclamp). The race to Bastogne's nearest smoke quads come with Z over
+            // 24 bits (a few a frame); kept in 24 bits they would land at any depth.
+            if (const uint32_t zpsm = static_cast<uint32_t>(gs.zbuf[context()] >> 24) & 0xfu; zpsm != 0u)
+                z = std::min(z, zpsm == 1u ? 0xffffffu : 0xffffu);
             const GsVertex v{static_cast<float>(x) / 16.0f, static_cast<float>(y) / 16.0f, static_cast<float>(z), gs.s, gs.t, gs.q,
                              static_cast<float>(gs.uv & 0x3fff) / 16.0f, static_cast<float>((gs.uv >> 16) & 0x3fff) / 16.0f,
                              static_cast<float>(fog), gs.rgba};
@@ -851,6 +864,30 @@ namespace cod5::gs
             g_gs.queued = 0;
         }
 
+        // TEX1's MTBA: a TEX0 write sets mip levels 1-3's bases itself, each level right after the one before (its
+        // width x height texels at the format's bits per texel) and half its buffer width, as the GS does.
+        void autoMipBases(int c)
+        {
+            Gs &gs = g_gs;
+            if (!((gs.tex1[c] >> 9) & 1u))
+                return;
+            const uint64_t tex0 = gs.tex0[c];
+            const uint32_t psm = static_cast<uint32_t>(tex0 >> 20) & 0x3fu;
+            const uint32_t bpp = psm == 0x13 ? 8u : psm == 0x14 ? 4u : (psm & 0xfu) == 0x2 || (psm & 0xfu) == 0xa ? 16u : 32u;
+            uint32_t bp = static_cast<uint32_t>(tex0) & 0x3fffu, bw = static_cast<uint32_t>(tex0 >> 14) & 0x3fu;
+            uint32_t w = 1u << ((tex0 >> 26) & 0xfu), h = 1u << ((tex0 >> 30) & 0xfu);
+            uint64_t mip = 0;
+            for (int level = 0; level < 3; ++level)
+            {
+                bp += w * h * bpp / 8u / 256u;
+                bw = std::max(bw / 2u, 1u);
+                w = std::max(w / 2u, 1u);
+                h = std::max(h / 2u, 1u);
+                mip |= static_cast<uint64_t>((bp & 0x3fffu) | bw << 14) << (20 * level);
+            }
+            gs.miptbp1[c] = mip;
+        }
+
         void writeRegister(uint32_t reg, uint64_t value)
         {
             Gs &gs = g_gs;
@@ -867,8 +904,9 @@ namespace cod5::gs
                     std::printf("[cod5:vifseq] TEX0 %016llx\n", (unsigned long long)value);
                 gs.tex0[0] = value;
                 cod5::tex::loadClut(value);
+                autoMipBases(0);
                 break;
-            case 0x07: gs.tex0[1] = value; cod5::tex::loadClut(value); break;
+            case 0x07: gs.tex0[1] = value; cod5::tex::loadClut(value); autoMipBases(1); break;
             case 0x1c: cod5::tex::setTexclut(value); break;
             case 0x08: gs.clamp[0] = value; break;
             case 0x09: gs.clamp[1] = value; break;
@@ -877,6 +915,10 @@ namespace cod5::gs
             case 0x0d: kickVertex(value & 0xffff, (value >> 16) & 0xffff, static_cast<uint32_t>(value >> 32), gs.fog, true); break;
             case 0x14: gs.tex1[0] = value; break;
             case 0x15: gs.tex1[1] = value; break;
+            case 0x34: gs.miptbp1[0] = value; break;
+            case 0x35: gs.miptbp1[1] = value; break;
+            case 0x36: gs.miptbp2[0] = value; break;
+            case 0x37: gs.miptbp2[1] = value; break;
             case 0x18: gs.xyoffset[0] = value; break;
             case 0x19: gs.xyoffset[1] = value; break;
             case 0x1a: gs.prmodecont = value; break;
