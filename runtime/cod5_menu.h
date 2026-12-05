@@ -30,5 +30,9 @@ namespace cod5::menu
     float pictureWidth();
     // Game thread, each frame end: the game's Display Mode (Widescreen) shown at 16:9, kept in step with the video
     // settings' widescreen.
-    void frame(uint8_t *ram, bool window);
+    // Also the mouse's time (the front end, a pause or a cutscene: the cursor free for the menus) and COD5_MOUSE_SCRIPT.
+    void frame(uint8_t *ram, bool window, uint64_t gameFrame);
+    // A shown window's devices (bozo::app::DevicePad *): the mouse in the menus (clicks on rows, values, the footer),
+    // the cursor freed while a menu can have it.
+    void installMouse(void *devices);
 } // namespace cod5::menu

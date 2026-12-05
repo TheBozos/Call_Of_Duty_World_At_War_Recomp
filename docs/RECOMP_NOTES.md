@@ -874,6 +874,41 @@ Quit Game after Quit To Menu), and the window's video settings under Video Optio
   ends the run; the pause menu's Cheats -> Complete Mission (MissionSuccess, then the end-of-mission save); Video Options'
   rows applied at once. `COD5_MENU_TRACE=1` prints each frame's page as read; `COD5_TEST_WIDE=1` forces the Display Mode
   for captures.
+- **The pause menu's Video Options** draws its highlight bar as four quads in one 24-vertex draw (three black pieces of
+  the page, then the strip): the bar is that draw's last quad, and only that quad moves to the port's row. The footer is
+  at 346 there (378 in the front end): the port's rows are drawn closer when they would reach it.
+
+## The mouse in the menus (2026-12-05)
+
+Every screen from boot to play takes the mouse as well as the pad (`runtime/cod5_menu.cpp`, the end).
+
+- **The cursor is free while a menu can have it**: the front end (no level's view, 0x5980c0 = 0) and a level's paused
+  or cutscene frames (the player's control off, 0x4d8f38 != 0). The engine's `DevicePad::holdMouse` (BozoEngine after
+  0.7.27) then stops capturing the cursor and keeps the mouse's buttons, motion and wheel from the game's bindings: a
+  click in a menu is never R1. In play the window captures it again (input.ini's `capture`).
+- **The window to the frame**: an SDL event watch on the window's thread maps the cursor from the window to the frame
+  (512 x 448) through the letterbox (4:3, or 16:9 in widescreen), and in the front end in widescreen back through the
+  3/4 narrowing. The settings window's clicks (F2) stay its own.
+- **A screen's items are read from its text** each frame, on the GS stage: rows are Verdana lines in the game's greys
+  (r = g = b, alpha 0x80; notices are drawn at alpha 0, objectives green); a white line (0x808080) on a row's line is its
+  value, white alone is a page's text (Chapter Select's soldier fading in). The selected row: the highlight bar behind
+  one row (the main menu's band holds both CAMPAIGN and OPTIONS, so it does not count), else the one row pulsing (the
+  others are 0x383838; the pulse passes 0x38, so the last selection stands 8 frames). The footer's Back, Select and
+  Continue are their buttons; a question's Yes / No in white (Quit To Menu's "Are you sure...") are Cross / Triangle and
+  the page behind waits; "Press START button" takes any click as START. The port's rows count after the game's.
+- **The cursor steers the game's own selection**: over another row, a D-pad press toward it (Left / Right for rows
+  side by side), then the next once the selection moved (given up after two presses it does not follow, or 24). A click
+  on the selected row is Cross (a row with a value: Right; the right button: Left, or Triangle); the wheel is Up / Down.
+  Between the port's rows its cursor is set at once. The presses go through the wrapped pad, each held 3 frames and
+  released 3.
+- Checked by `COD5_MOUSE_SCRIPT=<game frame>:<x>,<y>[:L|R|U|D];...` (the cursor in frame coordinates as shown; L / R
+  click, U / D wheel) in hidden windows, `COD5_MOUSE_TRACE=1` printing each step: boot by mouse alone (the autosave
+  notice's Continue, Press START, Select Profile by hover and click, No save data, the main menu's OPTIONS hover and
+  CAMPAIGN click, Campaign's Back, OPTIONS), OPTIONS -> Cheats (god mode on by left click, off by right click) -> Back
+  -> Video Options (wheel, a value stepped), the same in widescreen; Ettelbruck's pause menu (Quit To Menu -> No, the
+  port's Quit Game -> No, Options -> Cheats -> Complete Mission -> Back -> Resume), Mission Successful -> Continue to
+  next level, the cursor held again in the next level's play. Not checked by script: the real window's cursor (the
+  event watch and the capture's release), which a hidden run has no mouse for.
 
 ## Autosave, 60 frames/s and the post effects' texture checks (2026-12-04)
 

@@ -458,7 +458,7 @@ int main(int argc, char **argv)
         }
 #endif
         cod5::cheats::apply(d.runtime().memory.ram(), f);
-        cod5::menu::frame(d.runtime().memory.ram(), window);
+        cod5::menu::frame(d.runtime().memory.ram(), window, f);
         // COD5_WATCH=<addr>[,<addr>...]: a 32-bit word of the game's RAM each, logged when it changes (at frame ends).
         static const std::vector<uint32_t> watch = []
         {
@@ -497,7 +497,11 @@ int main(int argc, char **argv)
     bozo::app::AudioOptions audioOptions;
     bozo::app::AudioDevice audio(audioOptions);
     if (window && options.padScript.empty())
+    {
         host.libraries().pad.input = &devices;
+        if (!windowOptions.hidden)
+            cod5::menu::installMouse(&devices);
+    }
 #endif
     // The port's options in the game's menus (cod5_menu.cpp): the fonts read from the disc, the pad wrapped, the video
     // settings' rows in a shown window, and Quit Game.

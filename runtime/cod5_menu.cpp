@@ -24,12 +24,18 @@
 // moves to the port's first row; while the port has the cursor the game reads an idle pad. Up from the port's first
 // row gives it back. Triangle (or Circle) leaves a page of the port's, or gives the pad back to the game on the
 // game's page (and goes to the game: its Back). COD5_MENU_TRACE=1 prints each frame's menu as read.
+//
+// The mouse: every screen's rows, values, footer and "Press START button" take the cursor and its clicks, read from the
+// screen's text and sent to the game as the pad's presses (the section "The mouse in the menus" below).
 #include "cod5_menu.h"
 #include "cod5_cheats.h"
 
 #ifdef COD5_WITH_WINDOW
 #include "bozo/app/video_settings.h"
+#include "bozo/app/device_pad.h"
 #include "bozo/app/window.h"
+
+#include <SDL3/SDL.h>
 #endif
 
 #include <algorithm>
@@ -366,6 +372,26 @@ namespace cod5::menu
         Ui g_ui;
         std::atomic<uint64_t> g_frames{0};
 
+        // The mouse in the menus (g_lock): the cursor and its clicks in the frame's coordinates as shown (512 x 448;
+        // the window's thread maps them, COD5_MOUSE_SCRIPT gives them in a test), and the presses the GS thread asks
+        // the game for (MenuPad sends them, each held a few frames).
+        struct Click
+        {
+            float x = 0, y = 0;
+            int button = 0; // 1 left, 3 right, 4 wheel up, 5 wheel down
+            uint64_t frame = 0; // g_frames when it came (an old one is dropped)
+        };
+        struct Mouse
+        {
+            bool inside = false;
+            float x = 0, y = 0;
+            uint64_t moved = 0; // counts motions
+            std::vector<Click> clicks;
+        };
+        Mouse g_mouse;
+        std::vector<uint16_t> g_inject;
+        std::atomic<bool> g_held{false}; // the game thread's: a menu's time (the cursor free, its clicks the menus')
+
         // The game's frame rate: Asura's limiter holds each frame to 1 / the float at 0x583b50 (30 in every level). The
         // game moves by the time measured, so at 60 it runs at the same speed, twice as smooth (walking holds the same
         // pace; cutscenes keep their own 30). Saved in cod5.ini (frame_rate = 30 or 60).
@@ -657,6 +683,8 @@ namespace cod5::menu
             bool blocked = false;  // the game reads an idle pad
             bool release = false;  // blocked until every button is up (the press that gave the pad back)
             int away = 0;          // frames the port's page has not been seen
+            uint16_t injected = 0; // the mouse's press (g_inject) now
+            int injectFrames = 0;  // frames left: pressed, then released (a press each newly pressed)
 
             void read(uint32_t frame, int player, PadInputState &out) override
             {
@@ -667,7 +695,16 @@ namespace cod5::menu
                 if (player == 0 && frame != lastFrame)
                 {
                     lastFrame = frame;
-                    step(out.buttons);
+                    nextInjected();
+                    step(static_cast<uint16_t>(out.buttons | pressing()));
+                }
+                if (player == 0 && !blocked && pressing())
+                {
+                    const uint16_t b = pressing();
+                    out.buttons |= b;
+                    for (size_t k = 0; k < out.pressure.size(); ++k)
+                        if (b & kPadPressureOrder[k])
+                            out.pressure[k] = 0xff;
                 }
                 if (blocked)
                 {
@@ -683,6 +720,21 @@ namespace cod5::menu
             }
 
         private:
+            // The mouse's presses: each held 3 frames, then 3 up (so that the next is a new press).
+            static constexpr int kInjectHeld = 3, kInjectGap = 3;
+            uint16_t pressing() const { return injectFrames > kInjectGap ? injected : 0; }
+            void nextInjected()
+            {
+                if (injectFrames > 0 && --injectFrames > 0)
+                    return;
+                std::lock_guard<std::mutex> lock(g_lock);
+                if (g_inject.empty())
+                    return;
+                injected = g_inject.front();
+                g_inject.erase(g_inject.begin());
+                injectFrames = kInjectHeld + kInjectGap;
+            }
+
             void step(uint16_t raw)
             {
                 const uint16_t pressed = raw & ~last;
@@ -861,6 +913,253 @@ namespace cod5::menu
 
     namespace
     {
+    // ---- The mouse in the menus ---------------------------------------------------------------------------------------
+    //
+    // A screen's items, read from its text: the rows (Verdana lines in the game's greys, a value right of its label on
+    // the same line, side by side ones apart: the main menu's CAMPAIGN | OPTIONS), the selected one (the highlight bar
+    // behind it, else the one pulsing: the others are 0x383838), the footer's buttons (Back, Select, Continue) and
+    // "Press START button". The cursor over a row moves the game's selection there with the D-pad (a press, then the
+    // next once the selection moved); a click on the selected row is Cross (a row with a value: Right; the right
+    // button: Left, or Triangle on a row without one); a footer's word is its button; any click on "Press START button"
+    // is START. The wheel is Up / Down. The port's rows count after the game's; between them, the port's cursor is set
+    // directly.
+
+    struct Item
+    {
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        bool value = false; // a value to step (Left / Right)
+        uint32_t face = 0;
+    };
+    struct PortRows
+    {
+        std::vector<Item> rows; // the port's rows as drawn
+        int selected = -1;      // the port's cursor among them (-1: the game has it)
+        bool own = false;       // the port's own page (Cheats, Quit Game): the game's rows are not shown
+    };
+
+    struct Intent
+    {
+        bool on = false;
+        float x = 0, y = 0;
+        int button = 0;        // 0: hover (move there only), else the click's
+        int sentAt = -1;       // the selection when the last press was sent
+        uint64_t sentFrame = 0;
+        int presses = 0;
+        int stuck = 0;         // presses the selection did not follow
+    };
+    Intent g_intent;          // (the GS thread's)
+    uint64_t g_lastMoved = 0; // the motion last seen
+    int g_lastSelected = -1;
+    size_t g_lastCount = 0;
+    uint64_t g_lastSelectedFrame = 0;
+
+    bool hit(const Item &it, float x, float y)
+    {
+        return x >= it.x0 && x <= it.x1 && y >= it.y0 && y <= it.y1;
+    }
+
+    void mouseMenu(const Seen &seen, const PortRows &port, uint64_t frameNo)
+    {
+        Mouse m;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (!g_held.load(std::memory_order_relaxed) && g_mouse.clicks.empty() && !g_intent.on)
+                return;
+            m = g_mouse;
+            g_mouse.clicks.clear();
+        }
+        const bool squeezed = g_squeeze.load(std::memory_order_relaxed);
+        auto logical = [&](float &x) { if (squeezed) x = 256.0f + (x - 256.0f) / 0.75f; };
+        logical(m.x);
+        for (Click &c : m.clicks)
+            logical(c.x);
+
+        // The rows, the footer and START.
+        std::vector<Item> rows;
+        std::vector<std::pair<Item, uint16_t>> buttons;
+        bool start = false, question = false;
+        for (const Line &l : seen.lines)
+        {
+            if (l.x1 < 0.0f || l.x0 > 512.0f)
+                continue; // (a page sliding in)
+            if (l.font == kTimes)
+            {
+                if (l.key == "PressSTARTbutton")
+                    start = true;
+                continue;
+            }
+            // (a question's Yes / No in white are its buttons' prompts, Cross / Triangle: the pause menu's Quit To Menu)
+            const bool prompt = l.face == 0x80808080u;
+            const uint16_t b = l.key == "Back" ? kPadTriangle
+                               : (l.key == "Select" || l.key == "SSeelleecctt" || l.key == "Continue") ? kPadCross
+                               : (prompt && l.key == "Yes") ? kPadCross
+                               : (prompt && l.key == "No")  ? kPadTriangle
+                                                            : 0;
+            if (prompt && (l.key == "Yes" || l.key == "No"))
+                question = true;
+            if (b)
+            {
+                buttons.push_back({{l.x0 - 32.0f, l.y0 - 6.0f, l.x1 + 6.0f, l.y1 + 6.0f, false, l.face}, b});
+                continue;
+            }
+            const uint32_t r = l.face & 0xff, g = (l.face >> 8) & 0xff, bl = (l.face >> 16) & 0xff;
+            if ((l.face >> 24) != 0x80 || r != g || g != bl)
+                continue; // (notices: alpha 0; objectives: green)
+            if (!port.own)
+                rows.push_back({l.x0, l.y0, l.x1, l.y1, false, l.face});
+        }
+        if (question)
+            rows.clear(); // (the page behind a question waits)
+        std::sort(rows.begin(), rows.end(), [](const Item &a, const Item &b) { return a.y0 < b.y0 - 4.0f || (std::fabs(a.y0 - b.y0) <= 4.0f && a.x0 < b.x0); });
+        // A value (white, 0x808080) joins the row on its left.
+        std::vector<Item> joined;
+        for (const Item &it : rows)
+        {
+            if (it.face == 0x80808080u && !joined.empty() && std::fabs(joined.back().y0 - it.y0) <= 4.0f && !joined.back().value)
+            {
+                joined.back().x1 = it.x1;
+                joined.back().value = true;
+                continue;
+            }
+            if (it.face == 0x80808080u)
+                continue; // (white alone: a page's text, as Chapter Select's soldier and division fading in)
+            joined.push_back(it);
+        }
+        rows = std::move(joined);
+        // (a bar behind one row only: the main menu's band holds both CAMPAIGN and OPTIONS, the pulse tells)
+        int selected = -1;
+        for (const Bar &b : seen.bars)
+        {
+            int at = -1, count = 0;
+            for (size_t k = 0; k < rows.size(); ++k)
+            {
+                const float c = (rows[k].y0 + rows[k].y1) * 0.5f;
+                if (c >= b.y0 && c <= b.y1)
+                    at = static_cast<int>(k), ++count;
+            }
+            if (count == 1)
+                selected = at;
+        }
+        if (selected < 0)
+        {
+            int pulsing = 0;
+            for (size_t k = 0; k < rows.size(); ++k)
+                if (rows[k].face != 0x80383838u && !rows[k].value)
+                    selected = static_cast<int>(k), ++pulsing;
+            if (pulsing != 1)
+                selected = -1;
+        }
+        // (the pulse passes the greys' 0x38 once a cycle: the last selection stands a few frames)
+        if (selected < 0 && rows.size() == g_lastCount && frameNo < g_lastSelectedFrame + 8)
+            selected = g_lastSelected;
+        else if (selected >= 0)
+            g_lastSelected = selected, g_lastSelectedFrame = frameNo;
+        g_lastCount = rows.size();
+        // The rows a click reaches: a little around each, the bar's height.
+        for (Item &it : rows)
+            it.x0 -= 16.0f, it.x1 += 16.0f, it.y0 -= 4.0f, it.y1 += 4.0f;
+        const int gameRows = static_cast<int>(rows.size());
+        for (const Item &it : port.rows)
+            rows.push_back(it);
+        if (port.selected >= 0)
+            selected = gameRows + port.selected;
+
+        std::vector<uint16_t> presses;
+        auto rowAt = [&](float x, float y)
+        {
+            for (size_t k = 0; k < rows.size(); ++k)
+                if (hit(rows[k], x, y))
+                    return static_cast<int>(k);
+            return -1;
+        };
+        for (const Click &c : m.clicks)
+        {
+            if (frameNo > c.frame + 30)
+                continue;
+            if (c.button == 4 || c.button == 5)
+            {
+                presses.push_back(c.button == 4 ? kPadUp : kPadDown);
+                g_intent.on = false;
+                continue;
+            }
+            if (start)
+            {
+                presses.push_back(kPadStart);
+                continue;
+            }
+            bool done = false;
+            for (const auto &[it, b] : buttons)
+                if (hit(it, c.x, c.y))
+                {
+                    presses.push_back(b);
+                    g_intent.on = false;
+                    done = true;
+                    break;
+                }
+            if (!done && rowAt(c.x, c.y) >= 0)
+                g_intent = Intent{true, c.x, c.y, c.button, -1, 0, 0};
+        }
+        // The cursor moved onto a row other than the selected: there (unless a click is on its way).
+        if (m.inside && m.moved != g_lastMoved)
+        {
+            g_lastMoved = m.moved;
+            const int at = rowAt(m.x, m.y);
+            if (at >= 0 && at != selected && !(g_intent.on && g_intent.button))
+                g_intent = Intent{true, m.x, m.y, 0, -1, 0, 0};
+        }
+
+        if (g_intent.on)
+        {
+            Intent &in = g_intent;
+            const int target = rowAt(in.x, in.y);
+            const bool waiting = in.sentAt >= 0 && selected == in.sentAt && frameNo < in.sentFrame + 10;
+            if (in.sentAt >= 0 && !waiting && selected == in.sentAt)
+                ++in.stuck, in.sentAt = -1; // (a row the D-pad does not reach: given up after two presses in vain)
+            else if (in.sentAt >= 0 && selected >= 0 && selected != in.sentAt)
+                in.stuck = 0;
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (target < 0 || in.presses > 24 || in.stuck >= 2 || (selected < 0 && frameNo > in.sentFrame + 30 && in.sentFrame))
+                in.on = false;
+            else if (selected < 0 || waiting || !g_inject.empty())
+            {
+                if (!in.sentFrame)
+                    in.sentFrame = frameNo; // (no selection yet: wait for one)
+            }
+            else if (target == selected)
+            {
+                const Item &row = rows[static_cast<size_t>(target)];
+                if (in.button == 1)
+                    presses.push_back(row.value ? kPadRight : kPadCross);
+                else if (in.button == 3)
+                    presses.push_back(row.value ? kPadLeft : kPadTriangle);
+                in.on = false;
+            }
+            else if (target >= gameRows && selected >= gameRows)
+            {
+                g_ui.row = target - gameRows; // between the port's rows: its cursor set
+                in.sentAt = selected, in.sentFrame = frameNo, ++in.presses;
+            }
+            else
+            {
+                const Item &a = rows[static_cast<size_t>(selected)], &b = rows[static_cast<size_t>(target)];
+                const uint16_t dir = std::fabs(a.y0 - b.y0) <= 4.0f ? (b.x0 > a.x0 ? kPadRight : kPadLeft)
+                                                                     : (b.y0 > a.y0 ? kPadDown : kPadUp);
+                g_inject.push_back(dir);
+                in.sentAt = selected, in.sentFrame = frameNo, ++in.presses;
+            }
+        }
+        if (!presses.empty())
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_inject.insert(g_inject.end(), presses.begin(), presses.end());
+        }
+        static const bool trace = std::getenv("COD5_MOUSE_TRACE") != nullptr;
+        if (trace && (!m.clicks.empty() || g_intent.on || !presses.empty()))
+            std::printf("[cod5:mouse] frame %llu cursor %.0f,%.0f rows %zu (game %d) selected %d intent %d target %.0f,%.0f presses %zu%c",
+                        (unsigned long long)frameNo, m.x, m.y, rows.size(), gameRows, selected, g_intent.on ? g_intent.button : -1,
+                        g_intent.x, g_intent.y, presses.size(), 10);
+    }
+
     void filterMenu(std::vector<Draw> &draws)
     {
         const uint64_t frameNo = ++g_frames;
@@ -869,7 +1168,7 @@ namespace cod5::menu
         Seen seen = readFrame(draws);
         static const bool trace = std::getenv("COD5_MENU_TRACE") != nullptr;
         if (!seen.any)
-            return; // (a frame without text: the last view stands until it is stale)
+            return; // (a frame without text: the last view stands until it is stale; the mouse's clicks wait)
 
         // The page, from its title (Times) and its rows (Verdana, between the title and the footer).
         const Line *title = nullptr;
@@ -959,10 +1258,10 @@ namespace cod5::menu
             std::printf("\n");
         }
         if (page == Page::None || rows.empty())
-            return;
+            return mouseMenu(seen, PortRows{}, frameNo);
         const std::vector<std::string> mine = entries(page);
         if (mine.empty() && ui.mode == Mode::Game)
-            return;
+            return mouseMenu(seen, PortRows{}, frameNo);
         if (ui.mode != Mode::Game && ui.page != page)
             ui = Ui{};
 
@@ -1061,9 +1360,18 @@ namespace cod5::menu
         const float labelX = lastRow.x0;
         const float centre = (lastRow.x0 + lastRow.x1) * 0.5f;
         float bottom = y;
+        PortRows port;
+        port.selected = focus ? ui.row : -1;
+        port.own = ownPage;
         for (size_t k = 0; k < shown.size(); ++k, y += rowPitch)
         {
             const Choice &c = shown[k];
+            {
+                const float h = lastRow.y1 - lastRow.y0, half = std::min(rowPitch * 0.5f, h * 0.5f + 4.0f);
+                const float mid = y + h * 0.5f;
+                port.rows.push_back({centred ? centre - 170.0f : labelX - 16.0f, mid - half,
+                                     centred ? centre + 170.0f : labelX + 400.0f, mid + half, !c.values.empty(), 0});
+            }
             const bool sel = focus && static_cast<int>(k) == ui.row;
             if (sel && st.bar && selected >= 0)
                 add.push_back(moved(*st.bar, 0, y - rows[selected]->y0)); // (the bar keeps its place against its row)
@@ -1119,12 +1427,169 @@ namespace cod5::menu
                     out.push_back(std::move(d));
         }
         draws = std::move(out);
+        mouseMenu(seen, port, frameNo);
     }
 
     } // namespace
 
-    void frame(uint8_t *ram, bool window)
+    namespace
     {
+        void addClick(float x, float y, int button)
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_mouse.clicks.push_back({x, y, button, g_frames.load()});
+        }
+        void moveTo(float x, float y)
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_mouse.inside = x >= 0.0f && x < 512.0f && y >= 0.0f && y < 448.0f;
+            g_mouse.x = x, g_mouse.y = y;
+            ++g_mouse.moved;
+        }
+
+        // COD5_MOUSE_SCRIPT=<game frame>:<x>,<y>[:L|R|U|D][;...]: the cursor moved to (x, y) of the frame as shown
+        // (512 x 448), and a click there (L, R) or the wheel (U up, D down): the mouse in the menus by script.
+        struct ScriptStep
+        {
+            uint64_t frame = 0;
+            float x = 0, y = 0;
+            char act = 0;
+        };
+        std::vector<ScriptStep> mouseScript()
+        {
+            std::vector<ScriptStep> out;
+            const char *s = std::getenv("COD5_MOUSE_SCRIPT");
+            while (s && *s)
+            {
+                ScriptStep st;
+                char act = 0;
+                unsigned long long f = 0;
+                int used = 0;
+                if (std::sscanf(s, "%llu:%f,%f%n", &f, &st.x, &st.y, &used) < 3)
+                    break;
+                s += used;
+                if (*s == ':' && s[1])
+                    act = s[1], s += 2;
+                st.frame = f, st.act = act;
+                out.push_back(st);
+                while (*s && *s != ';')
+                    ++s;
+                if (*s == ';')
+                    ++s;
+            }
+            return out;
+        }
+
+#ifdef COD5_WITH_WINDOW
+        bozo::app::DevicePad *g_devices = nullptr;
+
+        // The window's thread: the cursor and its clicks while a menu has the mouse (not captured, not the settings
+        // window's), mapped from the window to the frame: the picture letterboxed at its shape (4:3, or 16:9 in
+        // widescreen), the frame's 512 x 448 filling it.
+        bool SDLCALL watchMouse(void *, SDL_Event *e)
+        {
+            if (!g_held.load(std::memory_order_relaxed))
+                return true;
+            SDL_WindowID id = 0;
+            float wx = 0, wy = 0;
+            int button = 0;
+            switch (e->type)
+            {
+            case SDL_EVENT_MOUSE_MOTION:
+                id = e->motion.windowID, wx = e->motion.x, wy = e->motion.y;
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (e->button.button != SDL_BUTTON_LEFT && e->button.button != SDL_BUTTON_RIGHT)
+                    return true;
+                id = e->button.windowID, wx = e->button.x, wy = e->button.y;
+                button = e->button.button == SDL_BUTTON_LEFT ? 1 : 3;
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                if (e->wheel.y == 0.0f)
+                    return true;
+                id = e->wheel.windowID, wx = e->wheel.mouse_x, wy = e->wheel.mouse_y;
+                button = e->wheel.y > 0.0f ? 4 : 5;
+                break;
+            default:
+                return true;
+            }
+            SDL_Window *w = SDL_GetWindowFromID(id);
+            if (!w || SDL_GetWindowRelativeMouseMode(w) || (g_devices && g_devices->settingsHoldMouse()))
+                return true;
+            int ww = 0, wh = 0;
+            SDL_GetWindowSize(w, &ww, &wh);
+            if (ww <= 0 || wh <= 0)
+                return true;
+            const float wide = bozo::app::pictureAspect();
+            const float aspect = wide > 0.0f ? wide : 4.0f / 3.0f;
+            float rw = static_cast<float>(ww), rh = static_cast<float>(wh);
+            if (rw > rh * aspect)
+                rw = rh * aspect;
+            else
+                rh = rw / aspect;
+            const float x = (wx - (static_cast<float>(ww) - rw) * 0.5f) / rw * 512.0f;
+            const float y = (wy - (static_cast<float>(wh) - rh) * 0.5f) / rh * 448.0f;
+            if (button < 4)
+                moveTo(x, y); // (the wheel is not a move: no hover)
+            if (button)
+                addClick(x, y, button);
+            return true;
+        }
+#endif
+    } // namespace
+
+    void installMouse(void *devices)
+    {
+#ifdef COD5_WITH_WINDOW
+        g_devices = static_cast<bozo::app::DevicePad *>(devices); // (the watch is added at the first frame: SDL is ready)
+#else
+        (void)devices;
+#endif
+    }
+
+    void frame(uint8_t *ram, bool window, uint64_t gameFrame)
+    {
+        // The mouse's time: the front end (no level's view: the word at 0x5980c0, the camera MouseAim turns, is 0 there)
+        // and a level's paused or cutscene frames (the player's control off: the word at 0x4d8f38). The cursor is then
+        // free and its clicks go to the menus, not to the game's buttons (no fire); in play the window holds it again.
+        {
+            uint32_t view, blocked;
+            std::memcpy(&view, ram + 0x5980c0u, 4);
+            std::memcpy(&blocked, ram + 0x4d8f38u, 4);
+            const bool held = view == 0 || blocked != 0;
+#ifdef COD5_WITH_WINDOW
+            static bool watching = false;
+            if (g_devices && !watching)
+                watching = SDL_AddEventWatch(&watchMouse, nullptr);
+#endif
+            if (g_held.exchange(held) != held)
+            {
+                static const bool trace = std::getenv("COD5_MOUSE_TRACE") != nullptr;
+                if (trace)
+                    std::printf("[cod5:mouse] game frame %llu: the cursor %s%c", (unsigned long long)gameFrame,
+                                held ? "free (a menu's)" : "held (play)", 10);
+#ifdef COD5_WITH_WINDOW
+                if (g_devices)
+                    g_devices->holdMouse(held);
+#endif
+                if (!held)
+                {
+                    std::lock_guard<std::mutex> lock(g_lock);
+                    g_mouse.clicks.clear();
+                    g_inject.clear();
+                }
+            }
+            static const std::vector<ScriptStep> script = mouseScript();
+            static size_t next = 0;
+            while (next < script.size() && script[next].frame <= gameFrame)
+            {
+                const ScriptStep &st = script[next++];
+                if (st.act != 'U' && st.act != 'D')
+                    moveTo(st.x, st.y);
+                if (st.act)
+                    addClick(st.x, st.y, st.act == 'L' ? 1 : st.act == 'R' ? 3 : st.act == 'U' ? 4 : 5);
+            }
+        }
 #ifdef COD5_WITH_WINDOW
         if (!window)
             return;
@@ -1171,7 +1636,7 @@ namespace cod5::menu
             const float rate = g_rate60.load() ? 60.0f : 30.0f;
             std::memcpy(ram + kFrameRate, &rate, 4);
         }
-        // The front end: no level's view (the word at 0x5980c0, the camera MouseAim turns, is 0 there).
+        // The front end: no level's view.
         uint32_t view;
         std::memcpy(&view, ram + 0x5980c0u, 4);
         g_wide.store(on, std::memory_order_relaxed);
