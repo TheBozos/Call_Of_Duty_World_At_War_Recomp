@@ -685,7 +685,24 @@ covering both end pixels. The glow image 119.6 -> 113.0 (PCSX2 105.7; the scenes
 mean over its lookup's, 7.6 in the port, 8.3 in PCSX2); level 1's grey band down the right edge in its cutscenes is gone
 (`docs/pcsx2_glow_lines.png`). The frames: Bastogne 8050 20.8 -> 20.4 from PCSX2, 9800 17.6 -> 16.4, Ettelbruck and
 the Rhine unchanged, the menus identical. Still: the sky's smoke-free patches at 8050 are 7 to 10 above PCSX2's
-(the snow and the tanks within 2), not traced.
+(the snow and the tanks within 2), traced below.
+
+**The race to Bastogne's sky: the fog's blend rounds (2026-12-05).** Up to the depth fade the sky is the console's:
+the port's sky 75, 64, 54 before it, 126, 123, 120 after (PCSX2's 125, 122, 120), the fade's alpha 0.68 to 0.70 on
+it (PCSX2's 89 / 128 = 0.697 at index 0, the CLUT's grey 150). The excess comes with the draws after it, before the
+glow: smoke and a fog of many large triangles (697815 in the dump: T8 at 0x3000, vertex alpha 5, (Cs - Cd) x As + Cd),
+dozens of thin layers over each pixel. The GS truncates each layer's result, floor((Cs - Cd) x As / 128) + Cd; the
+GPU blender rounds to nearest, about half a level more on each, and a level less taken where the fog is darker than
+the sky. Over the sky (pixels at 120..140 before them) they add +12 in PCSX2, +16 in the port; at the top, where the
+fog darkens it, -7 a row in PCSX2, -0.2 in the port. The glow then adds to what it sees brighter.
+
+Tried in the engine (the GPU's rounding made the GS's floor: the colour lowered by 0.49 / 255 / As for (Cs - Cd) x As
++ Cd draws, the blender left as it is): the fog's +13 over the sky, -5 at the top; Bastogne 8050 20.4 -> 18.8 from
+PCSX2, 9800 16.4 -> 15.1, the smoke-free sky +8 / +10 -> +4 / +5 above PCSX2; Ettelbruck, the Rhine and level 1's
+farm within 0.05 (Ettelbruck's sky 1.5 darker). Not kept: it is the engine's blend (its maintainers'), and an
+approximation (the colour clamps at 0 where Cs < 0.49 / As levels; exact for the rest). The engine's shader blend
+(`floor` in bytes against a copy of the target) does it exactly, but a copy a batch: the fog's overlapping triangles in
+one batch would read the target before the batch, not each other.
 
 ## Stages
 
